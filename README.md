@@ -20,7 +20,7 @@
 | :--- | :--- |
 | **Video (3 minutes)** | [Watch 3-min Demo](https://drive.google.com/file/d/1T6LH7iqPnpXYiVA4GRg1of8nxiGVshXu/view?usp=sharing) |
 | **Live app** | [heal-p.vercel.app](https://heal-p.vercel.app/) |
-| **Slides (PDF)** | [View Presentation](https://drive.google.com/file/d/1PtoagVvhO_hTO4ni8kePMa0-ni8SkyKn/view?usp=sharing) |
+| **Slides (PDF)** | [View Presentation](https://docs.google.com/presentation/d/164mj-ifJw0Xknrihi1fZoAo9uBiTx6Ui/edit?usp=sharing&ouid=105791394410091438926&rtpof=true&sd=true) |
 | **Problem statement** | PS-01 · Continuity of Care Across Hospitals ([all statements](https://www.buildathon.studio1hq.com/problem-statements)) |
 
 ---
