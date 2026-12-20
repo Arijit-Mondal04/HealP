@@ -18,9 +18,9 @@
 
 | Item | Link / Details |
 | :--- | :--- |
-| **Video (3 minutes)** | `<ADD_VIDEO_LINK>` |
-| **Live app** | `<ADD_VERCEL_URL>` |
-| **Slides** | [docs/slides.pdf](docs/slides.pdf) |
+| **Video (3 minutes)** | [Watch 3-min Demo](https://drive.google.com/file/d/1T6LH7iqPnpXYiVA4GRg1of8nxiGVshXu/view?usp=sharing) |
+| **Live app** | [heal-p.vercel.app](https://heal-p.vercel.app/) |
+| **Slides (PDF)** | [View Presentation](https://drive.google.com/file/d/1PtoagVvhO_hTO4ni8kePMa0-ni8SkyKn/view?usp=sharing) |
 | **Problem statement** | PS-01 · Continuity of Care Across Hospitals ([all statements](https://www.buildathon.studio1hq.com/problem-statements)) |
 
 ---
@@ -131,8 +131,8 @@ healp/
 ### 1. Clone and configure environment variables
 
 ```bash
-git clone <ADD_REPO_URL>
-cd healp
+git clone https://github.com/Arijit-Mondal04/HealP.git
+cd HealP
 cp .env.example .env.local
 ```
 
@@ -176,7 +176,7 @@ npx tsx --env-file=.env.local scripts/test-memory.ts
 
 | Name | Role | GitHub |
 | :--- | :--- | :--- |
-| **Arijit Mondal** | Full-Stack & AI Engineer | `<ADD_GITHUB_LINK>` |
+| **Arijit Mondal (Team Khela sesh)** | Full-Stack & AI Engineer | [@Arijit-Mondal04](https://github.com/Arijit-Mondal04) |
 
 ---
 
@@ -185,8 +185,9 @@ npx tsx --env-file=.env.local scripts/test-memory.ts
 - [x] **One isolated Geniffy space per patient (`patient_<HP-XXXX-XXXX>`)** implemented exclusively in [lib/memory.ts](lib/memory.ts)
 - [x] **Bilingual English & বাংলা workflows** across `/patients`, `/doctor`, and `/dashboard/[patientId]`
 - [x] **No secrets committed** (`.env.example` holds empty keys and `.gitignore` excludes `.env*` / `.env.local`)
-- [ ] **3-minute demo video** uploaded and linked above (`<ADD_VIDEO_LINK>`)
-- [ ] **Slides (`docs/slides.pdf`) & architecture diagram (`docs/architecture.png`)** added before final submission
+- [x] **3-minute demo video** uploaded and linked above
+- [x] **Live Vercel deployment & presentation slides** linked above
+- [ ] **Developer feedback form** submitted before deadline
 
 ---
 
