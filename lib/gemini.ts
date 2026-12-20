@@ -38,6 +38,23 @@ function isTransientOrUnavailableModelError(error: unknown): boolean {
   );
 }
 
+const GEMINI_TIMEOUT_MS = 25000;
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error("Clinical AI request timed out. Please try again."));
+    }, timeoutMs);
+  });
+
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function generateStructuredJson<T>(params: {
   contents: ContentListUnion;
   schema: Schema;
@@ -48,16 +65,19 @@ async function generateStructuredJson<T>(params: {
 
   for (const model of GEMINI_MODEL_CANDIDATES) {
     try {
-      const response = await ai.models.generateContent({
-        model,
-        contents: params.contents,
-        config: {
-          systemInstruction: params.systemInstruction,
-          responseMimeType: "application/json",
-          responseSchema: params.schema,
-          temperature: 0.1,
-        },
-      });
+      const response = await withTimeout(
+        ai.models.generateContent({
+          model,
+          contents: params.contents,
+          config: {
+            systemInstruction: params.systemInstruction,
+            responseMimeType: "application/json",
+            responseSchema: params.schema,
+            temperature: 0.1,
+          },
+        }),
+        GEMINI_TIMEOUT_MS
+      );
 
       const raw = response.text?.trim();
       if (!raw) {

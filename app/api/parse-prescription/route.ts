@@ -3,7 +3,7 @@ import { errorResponse } from "@/lib/api-error";
 import { parsePrescriptionImage } from "@/lib/gemini";
 import type { Language } from "@/lib/i18n";
 
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 
 export async function POST(request: Request) {
   try {
@@ -28,8 +28,12 @@ export async function POST(request: Request) {
 
     if (file.size > MAX_IMAGE_BYTES) {
       return NextResponse.json(
-        { error: "Image must be 10 MB or smaller.", code: "validation_error" },
-        { status: 400 }
+        {
+          error:
+            "Image exceeds the 4 MB upload limit. Please choose a smaller photo.",
+          code: "payload_too_large",
+        },
+        { status: 413 }
       );
     }
 

@@ -131,6 +131,75 @@ function renderSourceBadge(
   return null;
 }
 
+const MAX_OCR_IMAGE_DIMENSION = 1600;
+const OCR_JPEG_QUALITY = 0.8;
+
+async function compressPrescriptionImage(file: File): Promise<File> {
+  if (typeof window === "undefined" || !file.type.startsWith("image/")) {
+    return file;
+  }
+
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+
+    img.onload = () => {
+      try {
+        const largestSide = Math.max(img.width, img.height);
+        const scale =
+          largestSide > MAX_OCR_IMAGE_DIMENSION
+            ? MAX_OCR_IMAGE_DIMENSION / largestSide
+            : 1;
+        const targetWidth = Math.max(1, Math.round(img.width * scale));
+        const targetHeight = Math.max(1, Math.round(img.height * scale));
+
+        const canvas = document.createElement("canvas");
+        canvas.width = targetWidth;
+        canvas.height = targetHeight;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(file);
+          return;
+        }
+
+        // Fill white background for transparent PNGs before exporting JPEG
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(0, 0, targetWidth, targetHeight);
+        ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) {
+              resolve(file);
+              return;
+            }
+            const baseName = file.name.replace(/\.[^.]+$/, "") || "prescription";
+            resolve(
+              new File([blob], `${baseName}.jpg`, {
+                type: "image/jpeg",
+                lastModified: Date.now(),
+              })
+            );
+          },
+          "image/jpeg",
+          OCR_JPEG_QUALITY
+        );
+      } catch {
+        resolve(file);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(file);
+    };
+
+    img.src = objectUrl;
+  });
+}
+
 const INPUT_CLASS =
   "w-full min-h-[44px] rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-[#0F172A] placeholder:text-slate-400 focus:border-[#00635D] focus:outline-none focus:ring-2 focus:ring-[#00635D]/20";
 
@@ -440,8 +509,9 @@ export function HealPDashboard({
     clearAlerts();
     setParsingPhoto(true);
     try {
+      const compressedFile = await compressPrescriptionImage(file);
       const formData = new FormData();
-      formData.append("file", file);
+      formData.append("file", compressedFile);
       formData.append("language", language);
 
       const res = await fetch("/api/parse-prescription", {
