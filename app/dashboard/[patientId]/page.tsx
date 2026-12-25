@@ -5,7 +5,12 @@ import type { Language } from "@/lib/i18n";
 
 interface PatientDashboardPageProps {
   params: Promise<{ patientId: string }>;
-  searchParams: Promise<{ lang?: string; consent?: string; role?: string }>;
+  searchParams: Promise<{
+    lang?: string;
+    consent?: string;
+    role?: string;
+    emergency?: string;
+  }>;
 }
 
 async function PatientDashboardLoader({
@@ -18,6 +23,7 @@ async function PatientDashboardLoader({
   const initialLanguage: Language = query.lang === "bn" ? "bn" : "en";
   const initialConsent = query.consent === "1";
   const initialRole = query.role === "doctor" ? "doctor" : "patient";
+  const initialEmergency = initialRole === "doctor" && query.emergency === "1";
   const hasGeniffyKey = Boolean(process.env.GENIFFY_API_KEY?.trim());
   const hasGeminiKey = Boolean(process.env.GEMINI_API_KEY?.trim());
 
@@ -29,6 +35,7 @@ async function PatientDashboardLoader({
       initialLanguage={initialLanguage}
       initialConsent={initialConsent}
       initialRole={initialRole}
+      initialEmergency={initialEmergency}
     />
   );
 }

@@ -5,11 +5,13 @@ import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
+  AlertTriangle,
   ArrowRight,
   Check,
   CheckCircle2,
   Lock,
   QrCode,
+  ShieldAlert,
   Stethoscope,
 } from "lucide-react";
 import { PortalNavbar } from "@/components/portal/PortalNavbar";
@@ -82,7 +84,10 @@ export function DoctorPortal({
     [rawCustomPatients]
   );
 
-  const [step, setStep] = useState<1 | 2>(1);
+  const [manualStepOverride, setManualStepOverride] = useState<1 | 2 | null>(
+    null
+  );
+  const step: 1 | 2 = manualStepOverride ?? (savedSession ? 2 : 1);
   const [doctorName, setDoctorName] = useState("");
   const [clinicName, setClinicName] = useState("");
   const [regId, setRegId] = useState("");
@@ -100,6 +105,12 @@ export function DoctorPortal({
   const [otpDigits, setOtpDigits] = useState<string[]>(["", "", "", "", "", ""]);
   const [otpError, setOtpError] = useState<string | null>(null);
   const [resendTimer, setResendTimer] = useState(0);
+  const [breakGlassOpen, setBreakGlassOpen] = useState(false);
+  const [breakGlassReason, setBreakGlassReason] = useState(
+    "Unconscious / Trauma ER"
+  );
+  const [activatingBreakGlass, setActivatingBreakGlass] = useState(false);
+  const [breakGlassError, setBreakGlassError] = useState<string | null>(null);
 
   useEffect(() => {
     if (resendTimer <= 0) return;
@@ -138,7 +149,7 @@ export function DoctorPortal({
       regId: regId.trim(),
       signedInAt: new Date().toISOString(),
     });
-    setStep(2);
+    setManualStepOverride(2);
   }
 
   function handleRequestOtp() {
@@ -174,11 +185,86 @@ export function DoctorPortal({
       DEMO_PATIENTS.find((p) => p.id.toLowerCase() === trimmed.toLowerCase());
     const resolvedId = exactStored ? exactStored.id : trimmed;
 
+    saveDoctorSession({
+      name: activeDoctor.name,
+      clinic: activeDoctor.clinic,
+      regId: activeDoctor.regId,
+      signedInAt: activeDoctor.signedInAt || new Date().toISOString(),
+    });
+
     const query = new URLSearchParams();
     query.set("role", "doctor");
     if (language === "bn") query.set("lang", "bn");
 
     router.push(`/dashboard/${encodeURIComponent(resolvedId)}?${query.toString()}`);
+  }
+
+  async function handleActivateBreakGlass() {
+    setPatientIdError(null);
+    setBreakGlassError(null);
+
+    const trimmed = patientIdInput.trim();
+    if (!HEALP_ID_PATTERN.test(trimmed)) {
+      setPatientIdError(copy.step2.patientIdError);
+      return;
+    }
+
+    const exactStored =
+      customPatients.find((p) => p.id.toLowerCase() === trimmed.toLowerCase()) ??
+      DEMO_PATIENTS.find((p) => p.id.toLowerCase() === trimmed.toLowerCase());
+    const resolvedId = exactStored ? exactStored.id : trimmed;
+
+    setActivatingBreakGlass(true);
+    try {
+      const res = await fetch("/api/break-glass", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          patientId: resolvedId,
+          doctorName: activeDoctor.name,
+          clinicName: activeDoctor.clinic,
+          regId: activeDoctor.regId,
+          reason: breakGlassReason,
+        }),
+      });
+
+      if (!res.ok) {
+        let message = copy.step2.breakGlassErrorFallback;
+        try {
+          const data = (await res.json()) as { error?: string };
+          if (data.error) message = data.error;
+        } catch {
+          // Use fallback error copy
+        }
+        setBreakGlassError(message);
+        return;
+      }
+
+      saveDoctorSession({
+        name: activeDoctor.name,
+        clinic: activeDoctor.clinic,
+        regId: activeDoctor.regId,
+        signedInAt: activeDoctor.signedInAt || new Date().toISOString(),
+        breakGlass: {
+          patientId: resolvedId,
+          reason: breakGlassReason,
+          activatedAt: new Date().toISOString(),
+        },
+      });
+
+      const query = new URLSearchParams();
+      query.set("role", "doctor");
+      query.set("emergency", "1");
+      if (language === "bn") query.set("lang", "bn");
+
+      router.push(
+        `/dashboard/${encodeURIComponent(resolvedId)}?${query.toString()}`
+      );
+    } catch {
+      setBreakGlassError(copy.step2.breakGlassErrorFallback);
+    } finally {
+      setActivatingBreakGlass(false);
+    }
   }
 
   return (
@@ -392,7 +478,7 @@ export function DoctorPortal({
                         setRegId(savedSession.regId);
                       }
                       setOtpRequested(false);
-                      setStep(1);
+                      setManualStepOverride(1);
                     }}
                     className="font-semibold text-[#00635D] underline underline-offset-4 hover:text-[#004D48]"
                   >
@@ -502,6 +588,92 @@ export function DoctorPortal({
                       </button>
                     </div>
                   )}
+
+                  {/* Secondary Option: Emergency Break-Glass ER Mode */}
+                  <div className="rounded-2xl border border-amber-300/90 bg-amber-50/55 p-4 sm:p-5 space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                      <div className="flex items-start gap-2.5">
+                        <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-red-50 border border-red-200 text-[#E5484D]">
+                          <ShieldAlert className="h-4 w-4" />
+                        </span>
+                        <div className="space-y-0.5">
+                          <h2 className="text-sm font-bold text-[#0F172A]">
+                            {copy.step2.breakGlassTitle}
+                          </h2>
+                          <p className="text-xs text-[#475569] leading-relaxed">
+                            {copy.step2.breakGlassSubtitle}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBreakGlassError(null);
+                          setBreakGlassOpen((prev) => !prev);
+                        }}
+                        className="shrink-0 self-start rounded-xl border border-amber-400/70 bg-white px-3.5 py-2 text-xs font-semibold text-[#0F172A] hover:bg-amber-50 transition focus:outline-none focus:ring-2 focus:ring-[#E5484D]"
+                      >
+                        {copy.step2.breakGlassToggle}
+                      </button>
+                    </div>
+
+                    {breakGlassOpen && (
+                      <div className="space-y-4 border-t border-amber-200/80 pt-4">
+                        <div className="space-y-2">
+                          <span className="block text-xs font-bold uppercase tracking-wider text-[#0F172A]">
+                            {copy.step2.breakGlassReasonLabel}
+                          </span>
+                          <div className="grid grid-cols-1 gap-2">
+                            {copy.step2.breakGlassReasons.map((item) => {
+                              const selected = breakGlassReason === item.id;
+                              return (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  onClick={() => setBreakGlassReason(item.id)}
+                                  className={`min-h-[42px] w-full rounded-xl border px-3.5 py-2 text-left text-xs sm:text-sm font-semibold transition flex items-center justify-between gap-2 ${
+                                    selected
+                                      ? "border-[#E5484D] bg-red-50 text-[#E5484D]"
+                                      : "border-slate-200 bg-white text-[#0F172A] hover:border-amber-300"
+                                  }`}
+                                >
+                                  <span>{item.label}</span>
+                                  {selected && (
+                                    <Check className="h-4 w-4 shrink-0 text-[#E5484D]" />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-red-200/80 bg-white/85 px-3.5 py-2.5 flex items-start gap-2 text-xs text-[#475569] leading-relaxed">
+                          <AlertTriangle className="h-4 w-4 shrink-0 text-[#E5484D] mt-0.5" />
+                          <span>{copy.step2.breakGlassAuditNote}</span>
+                        </div>
+
+                        {breakGlassError && (
+                          <p className="text-xs font-semibold text-[#E5484D]">
+                            {breakGlassError}
+                          </p>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={activatingBreakGlass}
+                          onClick={() => void handleActivateBreakGlass()}
+                          className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#E5484D] px-5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50 transition focus:outline-none focus:ring-2 focus:ring-[#E5484D] focus:ring-offset-2"
+                        >
+                          <ShieldAlert className="h-4 w-4 shrink-0" />
+                          <span>
+                            {activatingBreakGlass
+                              ? copy.step2.breakGlassActivating
+                              : copy.step2.breakGlassButton}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </motion.div>
             )}

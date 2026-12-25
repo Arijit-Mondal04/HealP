@@ -11,6 +11,7 @@ import {
   History,
   LogOut,
   Menu,
+  ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
@@ -29,6 +30,7 @@ interface DashboardHeaderProps {
   language: Language;
   onLanguageChange: (lang: Language) => void;
   role: DashboardRole;
+  isEmergencyMode?: boolean;
   doctorSession: DoctorSession | null;
   patientId: string;
   patientName: string;
@@ -44,15 +46,16 @@ interface DashboardHeaderProps {
   onSelectTab: (tab: DashboardTab) => void;
   onQuickFillDemo: () => void;
   onDoctorSignOut: () => void;
+  onPatientSignOut: () => void;
 }
 
 const HEADER_COPY: Record<
   Language,
   {
-    demoPill: string;
     home: string;
     patientSessionBadge: string;
     doctorSessionPrefix: string;
+    emergencySessionPrefix: string;
     healthMemoryLabel: string;
     clinicalAssistantLabel: string;
     statusReady: string;
@@ -94,10 +97,10 @@ const HEADER_COPY: Record<
   }
 > = {
   en: {
-    demoPill: "Demo",
     home: "Home",
     patientSessionBadge: "Patient Session",
     doctorSessionPrefix: "Doctor Session",
+    emergencySessionPrefix: "Emergency ER",
     healthMemoryLabel: "Health memory",
     clinicalAssistantLabel: "Clinical assistant",
     statusReady: "Ready",
@@ -138,10 +141,10 @@ const HEADER_COPY: Record<
     close: "Close",
   },
   bn: {
-    demoPill: "ডেমো",
     home: "হোম",
     patientSessionBadge: "রোগীর সেশন",
     doctorSessionPrefix: "ডাক্তার সেশন",
+    emergencySessionPrefix: "জরুরি ER",
     healthMemoryLabel: "হেলথ মেমোরি",
     clinicalAssistantLabel: "ক্লিনিক্যাল সহায়ক",
     statusReady: "প্রস্তুত",
@@ -198,6 +201,7 @@ export function DashboardHeader({
   language,
   onLanguageChange,
   role,
+  isEmergencyMode = false,
   doctorSession,
   patientId,
   patientName,
@@ -213,6 +217,7 @@ export function DashboardHeader({
   onSelectTab,
   onQuickFillDemo,
   onDoctorSignOut,
+  onPatientSignOut,
 }: DashboardHeaderProps) {
   const copy = HEADER_COPY[language];
   const [isScrolled, setIsScrolled] = useState(false);
@@ -253,13 +258,14 @@ export function DashboardHeader({
 
   const patientsHref = language === "bn" ? "/patients?lang=bn" : "/patients";
   const doctorGatewayHref = language === "bn" ? "/doctor?lang=bn" : "/doctor";
+  const switchPatientHref = role === "doctor" ? doctorGatewayHref : patientsHref;
   const homeHref = role === "doctor" ? "/doctor" : "/";
 
   const readOnlyRoleLabel =
     role === "doctor"
-      ? `${copy.doctorSessionPrefix} · ${
-          doctorSession?.name || copy.doctorContextFallback
-        }`
+      ? `${
+          isEmergencyMode ? copy.emergencySessionPrefix : copy.doctorSessionPrefix
+        } · ${doctorSession?.name || copy.doctorContextFallback}`
       : copy.patientSessionBadge;
 
   const bothReady = hasHealthMemoryReady && hasClinicalAssistantReady;
@@ -335,7 +341,7 @@ export function DashboardHeader({
         }`}
       >
         <div className="mx-auto max-w-6xl h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
-          {/* Left: Logo + Wordmark + Demo Pill + Hairline Divider + Home */}
+          {/* Left: Logo + Wordmark + Hairline Divider + Home */}
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <Link
               href={patientsHref}
@@ -348,10 +354,6 @@ export function DashboardHeader({
                 HealP
               </span>
             </Link>
-
-            <span className="inline-flex items-center rounded-full bg-[#0F172A] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#F8FAFB] whitespace-nowrap">
-              {copy.demoPill}
-            </span>
 
             <span
               aria-hidden="true"
@@ -371,8 +373,18 @@ export function DashboardHeader({
           {/* Center (Desktop): Read-Only Session Badge */}
           <div className="hidden md:flex items-center justify-center min-w-0">
             {role === "doctor" ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#00635D]/25 bg-[#ECFDF8] px-3.5 py-1.5 text-xs font-semibold text-[#00635D] whitespace-nowrap">
-                <Stethoscope className="h-3.5 w-3.5 shrink-0" />
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap ${
+                  isEmergencyMode
+                    ? "border-[#E5484D]/40 bg-red-50 text-[#E5484D]"
+                    : "border-[#00635D]/25 bg-[#ECFDF8] text-[#00635D]"
+                }`}
+              >
+                {isEmergencyMode ? (
+                  <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <Stethoscope className="h-3.5 w-3.5 shrink-0" />
+                )}
                 <span className="max-w-[240px] truncate">
                   {readOnlyRoleLabel}
                 </span>
@@ -490,20 +502,22 @@ export function DashboardHeader({
                     </div>
                   </div>
 
-                  {/* Demo Tools */}
-                  <div className="pt-2.5 border-t border-slate-200">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onQuickFillDemo();
-                        setProfileOpen(false);
-                      }}
-                      className="w-full flex items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-[#00635D] hover:bg-[#ECFDF8] transition"
-                    >
-                      <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                      <span>{copy.quickFillSample}</span>
-                    </button>
-                  </div>
+                  {/* Demo Tools (hidden in Emergency Break-Glass ER Mode) */}
+                  {!isEmergencyMode && (
+                    <div className="pt-2.5 border-t border-slate-200">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onQuickFillDemo();
+                          setProfileOpen(false);
+                        }}
+                        className="w-full flex items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-[#00635D] hover:bg-[#ECFDF8] transition"
+                      >
+                        <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                        <span>{copy.quickFillSample}</span>
+                      </button>
+                    </div>
+                  )}
 
                   {/* Footer Sign Out / Gateway Link */}
                   <div className="pt-2.5 border-t border-slate-200 space-y-1">
@@ -528,14 +542,17 @@ export function DashboardHeader({
                         >
                           <span>{copy.doctorPortalGateway}</span>
                         </Link>
-                        <Link
-                          href={patientsHref}
-                          onClick={() => setProfileOpen(false)}
-                          className="w-full flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-[#0F172A] hover:bg-slate-50 transition"
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileOpen(false);
+                            onPatientSignOut();
+                          }}
+                          className="w-full flex items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-[#0F172A] hover:bg-slate-50 transition"
                         >
                           <LogOut className="h-3.5 w-3.5 shrink-0 text-[#475569]" />
                           <span>{copy.signOut}</span>
-                        </Link>
+                        </button>
                       </>
                     )}
                   </div>
@@ -639,12 +656,22 @@ export function DashboardHeader({
           )}
 
           {/* Right: Glass Switch Patient Button */}
-          <Link
-            href={patientsHref}
-            className={`shrink-0 inline-flex items-center rounded-xl px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap ${GLASS_SECONDARY}`}
-          >
-            {copy.switchPatient}
-          </Link>
+          {role === "doctor" ? (
+            <Link
+              href={switchPatientHref}
+              className={`shrink-0 inline-flex items-center rounded-xl px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap ${GLASS_SECONDARY}`}
+            >
+              {copy.switchPatient}
+            </Link>
+          ) : (
+            <button
+              type="button"
+              onClick={onPatientSignOut}
+              className={`shrink-0 inline-flex items-center rounded-xl px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap ${GLASS_SECONDARY}`}
+            >
+              {copy.switchPatient}
+            </button>
+          )}
         </div>
 
         {/* TIER 2 — Mobile Compact Context Row */}
@@ -667,65 +694,69 @@ export function DashboardHeader({
           <ChevronDown className="h-4 w-4 shrink-0 text-[#475569]" />
         </button>
 
-        {/* TIER 3 — Desktop 3-Step Glass Segmented Stepper */}
-        <nav
-          aria-label="Clinical Workflow Steps"
-          className="hidden md:grid grid-cols-3 gap-1 mt-4 mb-6 bg-white/55 backdrop-blur-md border border-slate-900/10 rounded-xl p-1 shadow-xs"
-        >
-          {stepItems.map((item) => {
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onSelectTab(item.id)}
-                className={`min-h-[40px] rounded-lg px-4 py-2 flex items-center justify-center gap-2 text-sm font-semibold whitespace-nowrap transition focus:outline-none focus:ring-2 focus:ring-[#00635D] ${
-                  isActive
-                    ? "bg-[#00635D] text-white shadow-xs"
-                    : "bg-transparent text-[#475569] hover:text-[#0F172A] hover:bg-white/60"
-                }`}
-              >
-                <span
-                  className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
+        {/* TIER 3 — Desktop 3-Step Glass Segmented Stepper (hidden in ER Break-Glass Mode) */}
+        {!isEmergencyMode && (
+          <nav
+            aria-label="Clinical Workflow Steps"
+            className="hidden md:grid grid-cols-3 gap-1 mt-4 mb-6 bg-white/55 backdrop-blur-md border border-slate-900/10 rounded-xl p-1 shadow-xs"
+          >
+            {stepItems.map((item) => {
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectTab(item.id)}
+                  className={`min-h-[40px] rounded-lg px-4 py-2 flex items-center justify-center gap-2 text-sm font-semibold whitespace-nowrap transition focus:outline-none focus:ring-2 focus:ring-[#00635D] ${
                     isActive
-                      ? "bg-[#5EEAD4]/25 text-white"
-                      : "bg-slate-200/75 text-[#475569]"
+                      ? "bg-[#00635D] text-white shadow-xs"
+                      : "bg-transparent text-[#475569] hover:text-[#0F172A] hover:bg-white/60"
                   }`}
                 >
-                  {item.num}
-                </span>
-                <span>{item.label}</span>
+                  <span
+                    className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
+                      isActive
+                        ? "bg-[#5EEAD4]/25 text-white"
+                        : "bg-slate-200/75 text-[#475569]"
+                    }`}
+                  >
+                    {item.num}
+                  </span>
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        )}
+      </div>
+
+      {/* MOBILE BOTTOM FROSTED-GLASS TAB BAR */}
+      {!isEmergencyMode && (
+        <nav
+          aria-label="Mobile Navigation Tabs"
+          className="fixed bottom-0 left-0 right-0 z-40 md:hidden bg-white/85 backdrop-blur-[20px] border-t border-slate-200 px-2 py-1.5 grid grid-cols-3 gap-1"
+        >
+          {stepItems.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => onSelectTab(tab.id)}
+                className={`min-h-[44px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold whitespace-nowrap transition focus:outline-none focus:ring-2 focus:ring-[#00635D] ${
+                  isActive
+                    ? "bg-[#ECFDF8] text-[#00635D]"
+                    : "text-[#475569] hover:text-[#0F172A]"
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span>{tab.mobileLabel}</span>
               </button>
             );
           })}
         </nav>
-      </div>
-
-      {/* MOBILE BOTTOM FROSTED-GLASS TAB BAR */}
-      <nav
-        aria-label="Mobile Navigation Tabs"
-        className="fixed bottom-0 left-0 right-0 z-40 md:hidden bg-white/85 backdrop-blur-[20px] border-t border-slate-200 px-2 py-1.5 grid grid-cols-3 gap-1"
-      >
-        {stepItems.map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => onSelectTab(tab.id)}
-              className={`min-h-[44px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold whitespace-nowrap transition focus:outline-none focus:ring-2 focus:ring-[#00635D] ${
-                isActive
-                  ? "bg-[#ECFDF8] text-[#00635D]"
-                  : "text-[#475569] hover:text-[#0F172A]"
-              }`}
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              <span>{tab.mobileLabel}</span>
-            </button>
-          );
-        })}
-      </nav>
+      )}
 
       {/* MOBILE MENU DRAWER */}
       {mobileMenuOpen && (
@@ -758,8 +789,18 @@ export function DashboardHeader({
               {/* Read-Only Session Badge */}
               <div>
                 {role === "doctor" ? (
-                  <span className="w-full min-h-[44px] inline-flex items-center gap-2 rounded-xl border border-[#00635D]/25 bg-[#ECFDF8] px-3.5 text-xs font-semibold text-[#00635D]">
-                    <Stethoscope className="h-4 w-4 shrink-0" />
+                  <span
+                    className={`w-full min-h-[44px] inline-flex items-center gap-2 rounded-xl border px-3.5 text-xs font-semibold ${
+                      isEmergencyMode
+                        ? "border-[#E5484D]/40 bg-red-50 text-[#E5484D]"
+                        : "border-[#00635D]/25 bg-[#ECFDF8] text-[#00635D]"
+                    }`}
+                  >
+                    {isEmergencyMode ? (
+                      <ShieldAlert className="h-4 w-4 shrink-0" />
+                    ) : (
+                      <Stethoscope className="h-4 w-4 shrink-0" />
+                    )}
                     <span className="truncate">{readOnlyRoleLabel}</span>
                   </span>
                 ) : (
@@ -812,17 +853,19 @@ export function DashboardHeader({
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  onQuickFillDemo();
-                  setMobileMenuOpen(false);
-                }}
-                className="w-full min-h-[44px] flex items-center gap-2 rounded-xl border border-teal-200 bg-[#ECFDF8] px-3.5 text-sm font-semibold text-[#00635D]"
-              >
-                <Sparkles className="h-4 w-4 shrink-0" />
-                <span>{copy.quickFillSample}</span>
-              </button>
+              {!isEmergencyMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onQuickFillDemo();
+                    setMobileMenuOpen(false);
+                  }}
+                  className="w-full min-h-[44px] flex items-center gap-2 rounded-xl border border-teal-200 bg-[#ECFDF8] px-3.5 text-sm font-semibold text-[#00635D]"
+                >
+                  <Sparkles className="h-4 w-4 shrink-0" />
+                  <span>{copy.quickFillSample}</span>
+                </button>
+              )}
             </div>
 
             <div className="space-y-2 pt-4 border-t border-slate-200">
@@ -847,14 +890,17 @@ export function DashboardHeader({
                   >
                     {copy.doctorPortalGateway}
                   </Link>
-                  <Link
-                    href={patientsHref}
-                    onClick={() => setMobileMenuOpen(false)}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onPatientSignOut();
+                    }}
                     className="min-h-[44px] flex items-center justify-center gap-2 rounded-xl border border-slate-200 px-4 text-sm font-semibold text-[#0F172A]"
                   >
                     <LogOut className="h-4 w-4 text-[#475569]" />
                     <span>{copy.signOut}</span>
-                  </Link>
+                  </button>
                 </>
               )}
             </div>
@@ -933,13 +979,26 @@ export function DashboardHeader({
               </label>
             )}
 
-            <Link
-              href={patientsHref}
-              onClick={() => setMobileSheetOpen(false)}
-              className="w-full min-h-[44px] flex items-center justify-center rounded-xl bg-[#00635D] text-sm font-semibold text-white"
-            >
-              {copy.switchPatient}
-            </Link>
+            {role === "doctor" ? (
+              <Link
+                href={switchPatientHref}
+                onClick={() => setMobileSheetOpen(false)}
+                className="w-full min-h-[44px] flex items-center justify-center rounded-xl bg-[#00635D] text-sm font-semibold text-white"
+              >
+                {copy.switchPatient}
+              </Link>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileSheetOpen(false);
+                  onPatientSignOut();
+                }}
+                className="w-full min-h-[44px] flex items-center justify-center rounded-xl bg-[#00635D] text-sm font-semibold text-white"
+              >
+                {copy.switchPatient}
+              </button>
+            )}
           </div>
         </div>
       )}

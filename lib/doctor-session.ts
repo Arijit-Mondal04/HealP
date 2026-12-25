@@ -2,11 +2,18 @@ import type { Language } from "@/lib/i18n";
 
 export type DashboardRole = "doctor" | "patient";
 
+export interface DoctorBreakGlassMeta {
+  patientId: string;
+  reason: string;
+  activatedAt: string;
+}
+
 export interface DoctorSession {
   name: string;
   clinic: string;
   regId: string;
   signedInAt: string;
+  breakGlass?: DoctorBreakGlassMeta;
 }
 
 export const DOCTOR_SESSION_STORAGE_KEY = "healp_doctor_session";
@@ -121,12 +128,19 @@ export function applySourceTagToVisitFields(
 }
 
 export interface ParsedSourceTag {
-  sourceKind: "doctor" | "patient" | null;
+  sourceKind: "doctor" | "patient" | "emergency" | null;
   doctorName?: string;
   displayText: string;
 }
 
 export function parseMemorySourceTag(text: string): ParsedSourceTag {
+  if (/\bEMERGENCY\s+BREAK-GLASS\b/i.test(text)) {
+    return {
+      sourceKind: "emergency",
+      displayText: text,
+    };
+  }
+
   const docBracketMatch = text.match(
     /\[Doctor-verified(?:\s*·\s*([^\]]+))?\]\s*/i
   );
@@ -223,6 +237,15 @@ export const DOCTOR_PORTAL_COPY: Record<
       resendOtpButton: string;
       consentNote: string;
       verifyButton: string;
+      breakGlassTitle: string;
+      breakGlassSubtitle: string;
+      breakGlassToggle: string;
+      breakGlassReasonLabel: string;
+      breakGlassReasons: Array<{ id: string; label: string }>;
+      breakGlassButton: string;
+      breakGlassActivating: string;
+      breakGlassAuditNote: string;
+      breakGlassErrorFallback: string;
     };
     dashboardRole: {
       doctorViewPrefix: string;
@@ -232,6 +255,7 @@ export const DOCTOR_PORTAL_COPY: Record<
       doctorLoginLink: string;
       doctorVerifiedBadge: string;
       patientUploadedBadge: string;
+      emergencyAuditBadge: string;
     };
   }
 > = {
@@ -299,6 +323,25 @@ export const DOCTOR_PORTAL_COPY: Record<
       consentNote:
         "Ask the patient for the 6-digit approval code to unlock their 30-second briefing.",
       verifyButton: "Verify OTP & Open Briefing",
+      breakGlassTitle: "Emergency Break-Glass (Unconscious Patient / ER)",
+      breakGlassSubtitle:
+        "Bypass patient OTP only in life-threatening emergencies. Access is logged permanently to the patient's medical timeline.",
+      breakGlassToggle: "Open ER Break-Glass Override",
+      breakGlassReasonLabel: "Select Emergency Reason",
+      breakGlassReasons: [
+        { id: "Unconscious / Trauma ER", label: "Unconscious / Trauma ER" },
+        {
+          id: "Acute Anaphylaxis / Cardiac",
+          label: "Acute Anaphylaxis / Cardiac",
+        },
+        { id: "Unable to provide OTP", label: "Unable to provide OTP" },
+      ],
+      breakGlassButton: "Activate Break-Glass Access",
+      breakGlassActivating: "Logging ER audit & unlocking...",
+      breakGlassAuditNote:
+        "Reveals ONLY Severe Allergies, Active Medications, and Critical Conditions / Recent Labs. Full visit notes remain hidden.",
+      breakGlassErrorFallback:
+        "Could not record emergency audit entry. Check connection and try again.",
     },
     dashboardRole: {
       doctorViewPrefix: "Doctor View",
@@ -308,6 +351,7 @@ export const DOCTOR_PORTAL_COPY: Record<
       doctorLoginLink: "Doctor Login →",
       doctorVerifiedBadge: "Doctor-verified",
       patientUploadedBadge: "Patient-uploaded",
+      emergencyAuditBadge: "Emergency Break-Glass Audit",
     },
   },
   bn: {
@@ -373,6 +417,25 @@ export const DOCTOR_PORTAL_COPY: Record<
       consentNote:
         "৩০-সেকেন্ডের ব্রিফিং আনলক করতে রোগীর কাছ থেকে ৬-অঙ্কের অনুমোদন কোডটি চান।",
       verifyButton: "OTP যাচাই করে ব্রিফিং খুলুন",
+      breakGlassTitle: "জরুরি ব্রেক-গ্লাস অ্যাক্সেস (অচেতন রোগী / ER)",
+      breakGlassSubtitle:
+        "শুধুমাত্র জীবন-সঙ্কটাপন্ন জরুরি অবস্থায় OTP ছাড়াই প্রবেশ করুন। এই অ্যাক্সেস রোগীর টাইমলাইনে স্থায়ীভাবে নথিভুক্ত হবে।",
+      breakGlassToggle: "জরুরি ER ব্রেক-গ্লাস খুলুন",
+      breakGlassReasonLabel: "জরুরি কারণ নির্বাচন করুন",
+      breakGlassReasons: [
+        { id: "Unconscious / Trauma ER", label: "অচেতন অবস্থা / ট্রমা ER" },
+        {
+          id: "Acute Anaphylaxis / Cardiac",
+          label: "তীব্র অ্যানাফিল্যাক্সিস / হৃদরোগ",
+        },
+        { id: "Unable to provide OTP", label: "OTP দিতে অক্ষম" },
+      ],
+      breakGlassButton: "ব্রেক-গ্লাস অ্যাক্সেস চালু করুন",
+      breakGlassActivating: "ER অডিট লগ করে আনলক হচ্ছে...",
+      breakGlassAuditNote:
+        "শুধুমাত্র গুরুতর অ্যালার্জি, চলমান ওষুধ এবং জরুরি ল্যাব দেখাবে। পূর্ণ ভিজিট নোট গোপন থাকবে।",
+      breakGlassErrorFallback:
+        "জরুরি অডিট রেকর্ড করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।",
     },
     dashboardRole: {
       doctorViewPrefix: "ডাক্তার ভিউ",
@@ -382,6 +445,7 @@ export const DOCTOR_PORTAL_COPY: Record<
       doctorLoginLink: "ডাক্তার লগ ইন →",
       doctorVerifiedBadge: "ডাক্তার-যাচাইকৃত",
       patientUploadedBadge: "রোগী-আপলোডকৃত",
+      emergencyAuditBadge: "জরুরি ব্রেক-গ্লাস অডিট",
     },
   },
 };

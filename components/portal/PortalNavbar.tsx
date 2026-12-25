@@ -16,19 +16,13 @@ interface PortalNavbarProps {
 const NAVBAR_COPY: Record<
   Language,
   {
-    demoPill: string;
-    demoTooltip: string;
     home: string;
   }
 > = {
   en: {
-    demoPill: "DEMO",
-    demoTooltip: "Test / demo data only",
     home: "Home",
   },
   bn: {
-    demoPill: "ডেমো",
-    demoTooltip: "শুধুমাত্র টেস্ট / ডেমো ডেটা",
     home: "হোম",
   },
 };
@@ -43,7 +37,7 @@ export function PortalNavbar({
   return (
     <header className="sticky top-0 z-50 h-14 md:h-16 bg-white/75 backdrop-blur-[18px] border-b border-slate-900/8 shadow-[0_4px_20px_rgba(15,23,42,0.04)]">
       <div className="mx-auto max-w-5xl h-full px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-3">
-        {/* Left: HealP Logo -> DEMO Pill -> 1px Divider -> Home Link */}
+        {/* Left: HealP Logo -> 1px Divider -> Home Link */}
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <Link
             href="/"
@@ -56,13 +50,6 @@ export function PortalNavbar({
               HealP
             </span>
           </Link>
-
-          <span
-            title={copy.demoTooltip}
-            className="inline-flex items-center rounded-full bg-[#0F172A] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-white whitespace-nowrap cursor-default"
-          >
-            {copy.demoPill}
-          </span>
 
           <span
             aria-hidden="true"

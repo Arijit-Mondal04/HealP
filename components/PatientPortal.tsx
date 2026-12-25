@@ -22,6 +22,7 @@ import type { Language } from "@/lib/i18n";
 import { DOCTOR_PORTAL_COPY } from "@/lib/doctor-session";
 import { PORTAL_COPY } from "@/lib/portal-i18n";
 import {
+  clearPatientSessionAndOnboardingStorage,
   computeAgeFromDob,
   findDuplicateCustomPatient,
   formatAgeSexSummary,
@@ -172,6 +173,22 @@ export function PatientPortal({ initialLanguage = "en" }: PatientPortalProps) {
     return () => window.clearInterval(id);
   }, [loginResendTimer]);
 
+  useEffect(() => {
+    clearPatientSessionAndOnboardingStorage();
+
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        clearPatientSessionAndOnboardingStorage();
+        setMode("register");
+        setStep(1);
+        setCreatedPatient(null);
+      }
+    };
+
+    window.addEventListener("pageshow", handlePageShow);
+    return () => window.removeEventListener("pageshow", handlePageShow);
+  }, []);
+
   function buildDashboardUrl(patientId: string, withConsent = false): string {
     const query = new URLSearchParams();
     if (language === "bn") query.set("lang", "bn");
@@ -294,6 +311,7 @@ export function PatientPortal({ initialLanguage = "en" }: PatientPortalProps) {
   }
 
   function handleResetForNewRegistration() {
+    clearPatientSessionAndOnboardingStorage();
     setStep(1);
     setFullName("");
     setDob("");

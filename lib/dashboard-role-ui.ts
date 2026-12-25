@@ -426,7 +426,12 @@ export function mergeUniqueClinicalItems(
   });
 }
 
+const BREAK_GLASS_AUDIT_RE = /\bEMERGENCY\s+BREAK-GLASS\b/i;
+
 function extractAllergiesFromLine(line: string): string[] {
+  if (BREAK_GLASS_AUDIT_RE.test(line)) {
+    return [];
+  }
   if (
     /\b(?:no(?:\s+known|\s+recorded)?\s+allerg(?:y|ies)|not\s+allergic)\b/i.test(
       line
@@ -513,6 +518,7 @@ function extractStoppedMedicinesFromLine(line: string): string[] {
 }
 
 function extractActiveMedicinesFromLine(line: string): string[] {
+  if (BREAK_GLASS_AUDIT_RE.test(line)) return [];
   if (STOPPED_CUE_RE.test(line)) return [];
   if (LAB_LINE_RE.test(line)) return [];
 
@@ -640,6 +646,7 @@ function formatSnapshotDate(rawDate: string | null, language: Language): string 
 }
 
 function extractDiagnosisFromSegment(seg: string): string | null {
+  if (BREAK_GLASS_AUDIT_RE.test(seg)) return null;
   if (/\b(?:medicines?|medications?|lab\s*tests?|allerg(?:y|ies))\s*[:\-–]/i.test(seg)) {
     return null;
   }
@@ -673,6 +680,7 @@ function extractDiagnosisFromSegment(seg: string): string | null {
 }
 
 function extractLabResultsFromSegment(seg: string): string | null {
+  if (BREAK_GLASS_AUDIT_RE.test(seg)) return null;
   const labMatch =
     seg.match(
       /\bLab\s*Tests?(?:\s+Done)?(?:\s*\([^)]*\))?\s*[:\-–]\s*(.+)/i
@@ -1040,12 +1048,204 @@ export function extractHealthStory(
   };
 }
 
+export interface LiveAllergyClashMatch {
+  drugName: string;
+  recordedAllergy: string;
+  alternativeSuggestionEn: string;
+  alternativeSuggestionBn: string;
+}
+
+interface AllergyCrossRule {
+  allergyTriggers: string[];
+  clashingDrugs: string[];
+  alternativeEn: string;
+  alternativeBn: string;
+}
+
+const ALLERGY_CLASS_RULES: AllergyCrossRule[] = [
+  {
+    allergyTriggers: [
+      "penicillin",
+      "beta-lactam",
+      "beta lactam",
+      "amoxicillin",
+      "ampicillin",
+      "augmentin",
+      "piperacillin",
+    ],
+    clashingDrugs: [
+      "amoxicillin",
+      "ampicillin",
+      "augmentin",
+      "piperacillin",
+      "penicillin",
+      "amoxiclav",
+      "cloxacillin",
+      "flucloxacillin",
+      "tazobactam",
+    ],
+    alternativeEn:
+      "Consider a non-beta-lactam alternative such as Azithromycin.",
+    alternativeBn:
+      "পেনিসিলিন-মুক্ত বিকল্প হিসেবে Azithromycin-এর মতো ওষুধ বিবেচনা করুন।",
+  },
+  {
+    allergyTriggers: [
+      "sulfa",
+      "sulfonamide",
+      "sulfamethoxazole",
+      "bactrim",
+      "cotrimoxazole",
+      "co-trimoxazole",
+    ],
+    clashingDrugs: [
+      "sulfamethoxazole",
+      "bactrim",
+      "cotrimoxazole",
+      "co-trimoxazole",
+      "sulfa",
+      "septran",
+      "sulfasalazine",
+    ],
+    alternativeEn:
+      "Consider a non-sulfonamide alternative such as Nitrofurantoin if clinically appropriate.",
+    alternativeBn:
+      "সালফা-মুক্ত বিকল্প হিসেবে Nitrofurantoin বা উপযুক্ত অ্যান্টিবায়োটিক বিবেচনা করুন।",
+  },
+  {
+    allergyTriggers: [
+      "nsaid",
+      "aspirin",
+      "ibuprofen",
+      "diclofenac",
+      "naproxen",
+    ],
+    clashingDrugs: [
+      "ibuprofen",
+      "diclofenac",
+      "naproxen",
+      "aspirin",
+      "aceclofenac",
+      "ketorolac",
+      "piroxicam",
+      "indomethacin",
+    ],
+    alternativeEn:
+      "Consider Paracetamol (Acetaminophen) for fever or pain relief instead of NSAIDs.",
+    alternativeBn:
+      "ব্যথা বা জ্বরের জন্য NSAID-এর বদলে Paracetamol বিবেচনা করুন।",
+  },
+];
+
+const GENERIC_ALLERGY_STOPWORDS = new Set([
+  "allergy",
+  "allergic",
+  "allergies",
+  "severe",
+  "mild",
+  "moderate",
+  "anaphylaxis",
+  "reaction",
+  "rash",
+  "hives",
+  "risk",
+  "drug",
+  "known",
+  "recorded",
+  "sensitivity",
+]);
+
+function escapeRegexLiteral(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function findMatchedDrugLabel(input: string, keyword: string): string | null {
+  const re = new RegExp(`\\b${escapeRegexLiteral(keyword)}\\b`, "i");
+  const match = input.match(re);
+  return match?.[0] ?? null;
+}
+
+/**
+ * Checks medicines being typed by a clinician in real time against known patient allergies
+ * using both direct keyword matching and cross-reactivity drug class rules.
+ */
+export function detectLiveAllergyClashes(
+  medicinesInput: string,
+  knownAllergies: string[]
+): LiveAllergyClashMatch[] {
+  const input = medicinesInput.trim();
+  if (!input || knownAllergies.length === 0) return [];
+
+  const matches: LiveAllergyClashMatch[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const allergy of knownAllergies) {
+    const allergyTrimmed = allergy.trim();
+    if (!allergyTrimmed || PLACEHOLDER_ITEM_RE.test(allergyTrimmed)) continue;
+    const allergyLower = allergyTrimmed.toLowerCase();
+
+    // 1. Check cross-reactivity rules
+    for (const rule of ALLERGY_CLASS_RULES) {
+      const triggered = rule.allergyTriggers.some((trigger) =>
+        allergyLower.includes(trigger)
+      );
+      if (!triggered) continue;
+
+      for (const drug of rule.clashingDrugs) {
+        const matchedToken = findMatchedDrugLabel(input, drug);
+        if (!matchedToken) continue;
+
+        const key = `${matchedToken.toLowerCase()}::${allergyLower}`;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+
+        matches.push({
+          drugName: matchedToken,
+          recordedAllergy: allergyTrimmed,
+          alternativeSuggestionEn: rule.alternativeEn,
+          alternativeSuggestionBn: rule.alternativeBn,
+        });
+      }
+    }
+
+    // 2. Direct keyword fallback for any other recorded allergen (e.g., Codeine, Latex, Cephalexin)
+    const tokens = allergyTrimmed
+      .replace(/[()]/g, " ")
+      .split(/[\s,;/]+/)
+      .map((t) => t.trim())
+      .filter(
+        (t) =>
+          t.length >= 4 && !GENERIC_ALLERGY_STOPWORDS.has(t.toLowerCase())
+      );
+
+    for (const token of tokens) {
+      const matchedToken = findMatchedDrugLabel(input, token);
+      if (!matchedToken) continue;
+
+      const key = `${matchedToken.toLowerCase()}::${allergyLower}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+
+      matches.push({
+        drugName: matchedToken,
+        recordedAllergy: allergyTrimmed,
+        alternativeSuggestionEn:
+          "Avoid prescribing this agent and select a non-cross-reactive alternative.",
+        alternativeSuggestionBn:
+          "এই ওষুধটি এড়িয়ে চলুন এবং নিরাপদ বিকল্প ওষুধ নির্বাচন করুন।",
+      });
+    }
+  }
+
+  return matches;
+}
+
 export interface GroupedVisitRecord {
   groupKey: string;
   dateIso: string | null;
   formattedDate: string;
   hospitalName: string | null;
-  sourceKind: "doctor" | "patient" | null;
+  sourceKind: "doctor" | "patient" | "emergency" | null;
   doctorName?: string;
   diagnosis: string | null;
   medicines: string[];
@@ -1079,7 +1279,9 @@ export function groupVisitHistoryByDate(
       (fallbackDate && /^\d{4}-\d{2}-\d{2}$/.test(fallbackDate)
         ? fallbackDate
         : null);
-    const key = dateIso ?? "undated";
+    const key = BREAK_GLASS_AUDIT_RE.test(rec.text)
+      ? `audit-${rec.id}`
+      : (dateIso ?? "undated");
 
     const bucket = buckets.get(key) ?? { dateIso, items: [] };
     bucket.items.push(rec);
@@ -1089,7 +1291,7 @@ export function groupVisitHistoryByDate(
   const groups: GroupedVisitRecord[] = [];
 
   for (const [groupKey, bucket] of buckets.entries()) {
-    let sourceKind: "doctor" | "patient" | null = null;
+    let sourceKind: "doctor" | "patient" | "emergency" | null = null;
     let doctorName: string | undefined;
     let hospitalName: string | null = null;
     let diagnosis: string | null = null;
@@ -1103,10 +1305,16 @@ export function groupVisitHistoryByDate(
 
     for (const rec of bucket.items) {
       const parsed = parseMemorySourceTag(rec.text);
-      if (parsed.sourceKind === "doctor") {
+      if (parsed.sourceKind === "emergency") {
+        sourceKind = "emergency";
+      } else if (parsed.sourceKind === "doctor" && sourceKind !== "emergency") {
         sourceKind = "doctor";
         if (parsed.doctorName) doctorName = parsed.doctorName;
-      } else if (parsed.sourceKind === "patient" && sourceKind !== "doctor") {
+      } else if (
+        parsed.sourceKind === "patient" &&
+        sourceKind !== "doctor" &&
+        sourceKind !== "emergency"
+      ) {
         sourceKind = "patient";
       }
 
@@ -1294,6 +1502,16 @@ export const ROLE_UI_COPY: Record<
       saveClinicalVisit: string;
       savingClinicalVisit: string;
       saveVisitSuccess: string;
+      liveClashTitle: string;
+      liveClashConflictWord: string;
+      liveClashOverrideLabel: string;
+      liveClashBlockedHint: string;
+      emergencyBannerTitle: string;
+      emergencyBannerSubtitle: string;
+      emergencyReasonPrefix: string;
+      emergencyAuditLoggedTag: string;
+      emergencyRestrictedNote: string;
+      emergencyCriticalLabel: string;
       scanRxButton: string;
       scanningRx: string;
       historyTitle: string;
@@ -1415,6 +1633,20 @@ export const ROLE_UI_COPY: Record<
       saveClinicalVisit: "Save Doctor-Verified Visit",
       savingClinicalVisit: "Saving clinical visit...",
       saveVisitSuccess: "Doctor-verified clinical visit saved.",
+      liveClashTitle: "⚠️ CRITICAL ALLERGY CLASH DETECTED",
+      liveClashConflictWord: "conflicts with",
+      liveClashOverrideLabel:
+        "I acknowledge this severe allergy risk and am overriding with clinical justification",
+      liveClashBlockedHint:
+        "Remove the conflicting medicine or check the clinical override acknowledgement above to save.",
+      emergencyBannerTitle: "EMERGENCY BREAK-GLASS SESSION",
+      emergencyBannerSubtitle:
+        "Zero-OTP emergency override active. Full chronological visit notes, edits, and deletions are locked.",
+      emergencyReasonPrefix: "Reason",
+      emergencyAuditLoggedTag: "Logged to Patient Audit Trail",
+      emergencyRestrictedNote:
+        "Restricted ER View — Showing ONLY Severe Allergies, Active Medications, and Critical Conditions / Recent Labs.",
+      emergencyCriticalLabel: "Critical Conditions / Recent Labs",
       scanRxButton: "Auto-Fill from Photo",
       scanningRx: "Scanning photo...",
       historyTitle: "Full Chronological History",
@@ -1536,6 +1768,20 @@ export const ROLE_UI_COPY: Record<
       saveClinicalVisit: "ডাক্তার-যাচাইকৃত ভিজিট সেভ করুন",
       savingClinicalVisit: "ভিজিট সেভ হচ্ছে...",
       saveVisitSuccess: "ডাক্তার-যাচাইকৃত ক্লিনিক্যাল ভিজিট সেভ হয়েছে।",
+      liveClashTitle: "⚠️ গুরুতর অ্যালার্জি সংঘাত শনাক্ত হয়েছে",
+      liveClashConflictWord: "এর সাথে সংঘাত তৈরি করছে",
+      liveClashOverrideLabel:
+        "আমি এই গুরুতর অ্যালার্জি ঝুঁকি সম্পর্কে অবগত এবং ক্লিনিক্যাল কারণে তা অনুমোদন করছি",
+      liveClashBlockedHint:
+        "সেভ করতে সংঘাতপূর্ণ ওষুধটি সরান অথবা ওপরের ঝুঁকি স্বীকারের চেকবক্সে টিক দিন।",
+      emergencyBannerTitle: "জরুরি ব্রেক-গ্লাস ER সেশন",
+      emergencyBannerSubtitle:
+        "OTP-বিহীন জরুরি অ্যাক্সেস চালু রয়েছে। পূর্ণ ভিজিট ইতিহাস, সম্পাদনা ও মুছে ফেলা বন্ধ আছে।",
+      emergencyReasonPrefix: "কারণ",
+      emergencyAuditLoggedTag: "রোগীর অডিট রেকর্ডে নথিভুক্ত",
+      emergencyRestrictedNote:
+        "সীমিত ER ভিউ — শুধুমাত্র গুরুতর অ্যালার্জি, চলমান ওষুধ এবং জরুরি অবস্থা / সাম্প্রতিক ল্যাব দেখানো হচ্ছে।",
+      emergencyCriticalLabel: "জরুরি অবস্থা / সাম্প্রতিক ল্যাব",
       scanRxButton: "ছবি থেকে পূরণ করুন",
       scanningRx: "ছবি স্ক্যান হচ্ছে...",
       historyTitle: "সম্পূর্ণ ধারাবাহিক ইতিহাস",

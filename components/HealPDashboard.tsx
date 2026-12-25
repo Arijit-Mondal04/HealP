@@ -29,6 +29,7 @@ import {
 import { KOLKATA_HOSPITALS } from "@/lib/hospitals";
 import { TRANSLATIONS, type Language } from "@/lib/i18n";
 import {
+  clearPatientSessionAndOnboardingStorage,
   getCustomPatientsServerSnapshot,
   getCustomPatientsSnapshot,
   parseCustomPatients,
@@ -51,6 +52,7 @@ import {
 
 const emptySubscribe = () => () => {};
 import {
+  detectLiveAllergyClashes,
   extractHealthStory,
   extractPatientTimelineSummary,
   groupVisitHistoryByDate,
@@ -97,13 +99,27 @@ interface HealPDashboardProps {
   initialLanguage?: Language;
   initialConsent?: boolean;
   initialRole?: DashboardRole;
+  initialEmergency?: boolean;
 }
 
 function renderSourceBadge(
-  parsed: { sourceKind: "doctor" | "patient" | null; doctorName?: string },
+  parsed: {
+    sourceKind: "doctor" | "patient" | "emergency" | null;
+    doctorName?: string;
+  },
   roleCopy: (typeof DOCTOR_PORTAL_COPY)["en"]["dashboardRole"],
   extraClassName = ""
 ) {
+  if (parsed.sourceKind === "emergency") {
+    return (
+      <span
+        className={`inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 font-sans text-[11px] font-bold text-[#E5484D] ${extraClassName}`}
+      >
+        <ShieldAlert className="h-3 w-3 shrink-0" />
+        <span>{roleCopy.emergencyAuditBadge}</span>
+      </span>
+    );
+  }
   if (parsed.sourceKind === "doctor") {
     return (
       <span
@@ -200,6 +216,10 @@ async function compressPrescriptionImage(file: File): Promise<File> {
   });
 }
 
+function getTodayIsoDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
 const INPUT_CLASS =
   "w-full min-h-[44px] rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-[#0F172A] placeholder:text-slate-400 focus:border-[#00635D] focus:outline-none focus:ring-2 focus:ring-[#00635D]/20";
 
@@ -210,6 +230,7 @@ export function HealPDashboard({
   initialLanguage = "en",
   initialConsent = false,
   initialRole = "patient",
+  initialEmergency = false,
 }: HealPDashboardProps) {
   const router = useRouter();
   const [language, setLanguage] = useState<Language>(initialLanguage);
@@ -217,6 +238,7 @@ export function HealPDashboard({
   const roleCopy = DOCTOR_PORTAL_COPY[language].dashboardRole;
   const ui = ROLE_UI_COPY[language];
   const role: DashboardRole = initialRole;
+  const isEmergencyMode = role === "doctor" && initialEmergency;
 
   const rawDoctorSession = useSyncExternalStore(
     subscribeDoctorSession,
@@ -235,17 +257,39 @@ export function HealPDashboard({
     () => false
   );
 
-  const isDoctorAuthorized = role !== "doctor" || (isClient && Boolean(doctorSession));
+  const hasValidEmergencyBreakGlass =
+    !isEmergencyMode ||
+    Boolean(
+      doctorSession?.breakGlass &&
+        doctorSession.breakGlass.patientId.toLowerCase() ===
+          patientId.toLowerCase()
+    );
+
+  const isDoctorAuthorized =
+    role !== "doctor" ||
+    (isClient && Boolean(doctorSession) && hasValidEmergencyBreakGlass);
 
   useEffect(() => {
-    if (role === "doctor" && isClient && !doctorSession) {
+    if (
+      role === "doctor" &&
+      isClient &&
+      (!doctorSession || !hasValidEmergencyBreakGlass)
+    ) {
       router.replace(
         `/doctor?patientId=${encodeURIComponent(patientId)}${
           language === "bn" ? "&lang=bn" : ""
         }`
       );
     }
-  }, [role, isClient, doctorSession, router, patientId, language]);
+  }, [
+    role,
+    isClient,
+    doctorSession,
+    hasValidEmergencyBreakGlass,
+    router,
+    patientId,
+    language,
+  ]);
 
   const rawCustomPatients = useSyncExternalStore(
     subscribeCustomPatients,
@@ -292,12 +336,13 @@ export function HealPDashboard({
 
   // Shared clinical visit / slip form state
   const [clinicInput, setClinicInput] = useState<string | null>(null);
-  const [visitDate, setVisitDate] = useState("2026-12-16");
+  const [visitDate, setVisitDate] = useState(() => getTodayIsoDate());
   const [diagnosis, setDiagnosis] = useState("");
   const [medicines, setMedicines] = useState("");
   const [allergies, setAllergies] = useState("");
   const [labTests, setLabTests] = useState("");
   const [advice, setAdvice] = useState("");
+  const [allergyOverrideAck, setAllergyOverrideAck] = useState(false);
   const [aiDraftBanner, setAiDraftBanner] = useState(false);
   const [parsingPhoto, setParsingPhoto] = useState(false);
   const [savingVisit, setSavingVisit] = useState(false);
@@ -313,9 +358,7 @@ export function HealPDashboard({
   );
   const [recalledRawMemory, setRecalledRawMemory] = useState<string | null>(null);
 
-  const [itemToCheck, setItemToCheck] = useState(
-    resolvedPatient.defaultClashCheck
-  );
+  const [itemToCheck, setItemToCheck] = useState("");
   const [checkingClash, setCheckingClash] = useState(false);
   const [clashResult, setClashResult] = useState<ClashCheckResult | null>(null);
 
@@ -353,8 +396,7 @@ export function HealPDashboard({
   const [showForgetModal, setShowForgetModal] = useState(false);
   const [forgetting, setForgetting] = useState(false);
 
-  const effectiveDoctorClinic =
-    clinicInput ?? (doctorSession?.clinic || "Primary Clinic");
+  const effectiveDoctorClinic = clinicInput ?? (doctorSession?.clinic || "");
 
   function clearAlerts() {
     setStatusBanner(null);
@@ -498,6 +540,7 @@ export function HealPDashboard({
     setAllergies("Penicillin (severe anaphylaxis)");
     setLabTests("CBC Blood Test (WBC 11,200/uL, Hb 12.4 g/dL)");
     setAdvice("Avoid oily and spicy food. Follow up: 2026-12-23");
+    setAllergyOverrideAck(false);
     setAiDraftBanner(false);
   }
 
@@ -543,7 +586,10 @@ export function HealPDashboard({
       }
       if (data.extracted.visitDate) setVisitDate(data.extracted.visitDate);
       if (data.extracted.diagnosis) setDiagnosis(data.extracted.diagnosis);
-      if (data.extracted.medicines) setMedicines(data.extracted.medicines);
+      if (data.extracted.medicines) {
+        setMedicines(data.extracted.medicines);
+        setAllergyOverrideAck(false);
+      }
       if (data.extracted.allergies) setAllergies(data.extracted.allergies);
       if (data.extracted.labTests) setLabTests(data.extracted.labTests);
       if (data.extracted.advice) setAdvice(data.extracted.advice);
@@ -630,6 +676,16 @@ export function HealPDashboard({
         });
       }
 
+      setClinicInput(null);
+      setVisitDate(getTodayIsoDate());
+      setDiagnosis("");
+      setMedicines("");
+      setAllergies("");
+      setLabTests("");
+      setAdvice("");
+      setAllergyOverrideAck(false);
+      setItemToCheck("");
+      setClashResult(null);
       setAiDraftBanner(false);
       setStatusBanner(
         `${
@@ -642,7 +698,7 @@ export function HealPDashboard({
       if (role === "doctor") {
         void runBriefingFetch(
           activePatient.id,
-          effectiveDoctorClinic,
+          effectiveDoctorClinic.trim() || "Primary Clinic",
           reasonForVisit,
           language
         );
@@ -832,6 +888,14 @@ export function HealPDashboard({
         timelineSummary.stoppedMedicines
       ),
     [briefingCard, timelineSummary.medicines, timelineSummary.stoppedMedicines]
+  );
+
+  const liveAllergyClashes = useMemo(
+    () =>
+      role === "doctor"
+        ? detectLiveAllergyClashes(medicines, mergedDoctorAllergies)
+        : [],
+    [role, medicines, mergedDoctorAllergies]
   );
 
   const healthStory = useMemo(
@@ -1187,6 +1251,7 @@ export function HealPDashboard({
         language={language}
         onLanguageChange={setLanguage}
         role={role}
+        isEmergencyMode={isEmergencyMode}
         doctorSession={doctorSession}
         patientId={activePatient.id}
         patientName={activePatient.name}
@@ -1216,6 +1281,12 @@ export function HealPDashboard({
         onDoctorSignOut={() => {
           clearDoctorSession();
           router.replace(language === "bn" ? "/doctor?lang=bn" : "/doctor");
+        }}
+        onPatientSignOut={() => {
+          clearPatientSessionAndOnboardingStorage();
+          window.location.assign(
+            language === "bn" ? "/patients?lang=bn" : "/patients"
+          );
         }}
       />
 
@@ -1623,7 +1694,120 @@ export function HealPDashboard({
             )}
 
             {/* ==================== DOCTOR VIEW ==================== */}
-            {role === "doctor" && (
+            {role === "doctor" && isEmergencyMode && (
+              <div className="space-y-6 mt-4">
+                {/* Prominent Red/Amber EMERGENCY BREAK-GLASS SESSION Banner */}
+                <div className="rounded-2xl border-2 border-[#E5484D] bg-amber-50/90 p-5 sm:p-6 shadow-sm space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-2 text-xs sm:text-sm font-extrabold uppercase tracking-wider text-[#E5484D]">
+                      <ShieldAlert className="h-5 w-5 shrink-0" />
+                      <span>{ui.doctor.emergencyBannerTitle}</span>
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E5484D]/35 bg-white px-3 py-1 text-[11px] font-bold text-[#E5484D]">
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>{ui.doctor.emergencyAuditLoggedTag}</span>
+                    </span>
+                  </div>
+
+                  <p className="text-xs sm:text-sm font-medium text-[#0F172A] leading-relaxed">
+                    {ui.doctor.emergencyBannerSubtitle}
+                  </p>
+
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    {doctorSession?.breakGlass?.reason && (
+                      <span className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 font-semibold text-[#0F172A]">
+                        {ui.doctor.emergencyReasonPrefix}:{" "}
+                        {doctorSession.breakGlass.reason}
+                      </span>
+                    )}
+                    <span className="text-[#475569] font-medium">
+                      {ui.doctor.emergencyRestrictedNote}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Restricted ER View: ONLY Severe Allergies, Active Medications, Critical Conditions / Recent Labs */}
+                <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xs space-y-4">
+                  {/* 1. Severe Allergies */}
+                  <div className="rounded-xl border-2 border-[#E5484D]/75 bg-white p-4 space-y-2.5">
+                    <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#E5484D]">
+                      <AlertTriangle className="h-4 w-4 shrink-0" />
+                      <span>{ui.doctor.severeAllergiesTitle}</span>
+                    </div>
+                    {mergedDoctorAllergies.length > 0 ? (
+                      <div className="flex flex-wrap gap-2">
+                        {mergedDoctorAllergies.map((item) => (
+                          <span
+                            key={item}
+                            className="inline-flex items-center rounded-full bg-red-50 border border-red-200 px-3 py-1 text-xs font-bold text-[#E5484D]"
+                          >
+                            {item}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-sm font-medium text-[#475569]">
+                        {ui.doctor.noSevereAllergies}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {/* 2. Active Medications */}
+                    <div className="rounded-xl border border-[#00635D]/20 bg-white p-4 space-y-2.5">
+                      <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#00635D]">
+                        {ui.doctor.activeMedsTitle}
+                      </h3>
+                      {mergedDoctorMedicines.length > 0 ? (
+                        <div className="flex flex-wrap gap-2">
+                          {mergedDoctorMedicines.map((item) => (
+                            <span
+                              key={item}
+                              className="inline-flex items-center rounded-full bg-[#ECFDF8] border border-[#00635D]/20 px-3 py-1 text-xs font-semibold text-[#00635D]"
+                            >
+                              {item}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-[#475569]">
+                          {ui.patient.noActiveMeds}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* 3. Critical Conditions / Recent Labs */}
+                    <div className="rounded-xl border border-slate-200 bg-[#F8FAFB] p-4 space-y-2.5">
+                      <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#0F172A]">
+                        {ui.doctor.emergencyCriticalLabel}
+                      </h3>
+                      {healthStory.diagnosis && (
+                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm font-semibold text-[#0F172A]">
+                          {healthStory.diagnosis}
+                        </div>
+                      )}
+                      {briefingCard && briefingCard.recentLabTests.length > 0 ? (
+                        <ul className="list-disc pl-5 space-y-1 text-sm font-medium text-[#0F172A]">
+                          {briefingCard.recentLabTests.map((item, idx) => (
+                            <li key={idx}>{item}</li>
+                          ))}
+                        </ul>
+                      ) : healthStory.labResults ? (
+                        <p className="text-sm font-medium text-[#0F172A]">
+                          {healthStory.labResults}
+                        </p>
+                      ) : !healthStory.diagnosis ? (
+                        <p className="text-xs text-[#475569]">
+                          {t.common.noneRecorded}
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                </section>
+              </div>
+            )}
+
+            {role === "doctor" && !isEmergencyMode && (
               <>
                 {/* DOCTOR TAB 1: 30-SEC BRIEFING */}
                 {activeTab === "briefing" && (
@@ -2013,7 +2197,10 @@ export function HealPDashboard({
                             id="doc-visit-meds"
                             rows={2}
                             value={medicines}
-                            onChange={(e) => setMedicines(e.target.value)}
+                            onChange={(e) => {
+                              setMedicines(e.target.value);
+                              setAllergyOverrideAck(false);
+                            }}
                             placeholder={ui.doctor.medsPlaceholder}
                             className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-slate-400 focus:border-[#00635D] focus:outline-none focus:ring-2 focus:ring-[#00635D]/20"
                           />
@@ -2072,16 +2259,73 @@ export function HealPDashboard({
                           />
                         </div>
 
-                        <div className="pt-2">
+                        {/* Real-Time Allergy Clash Interception Guardrail */}
+                        {liveAllergyClashes.length > 0 && (
+                          <div
+                            role="alert"
+                            className="rounded-xl border-2 border-[#E5484D] bg-red-50 p-4 space-y-3"
+                          >
+                            <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold uppercase tracking-wider text-[#E5484D]">
+                              <span>{ui.doctor.liveClashTitle}</span>
+                            </div>
+
+                            <ul className="space-y-2">
+                              {liveAllergyClashes.map((clash) => (
+                                <li
+                                  key={`${clash.drugName}-${clash.recordedAllergy}`}
+                                  className="rounded-lg border border-red-200 bg-white/90 px-3.5 py-2.5 text-xs sm:text-sm text-[#0F172A] leading-relaxed"
+                                >
+                                  <strong className="font-bold text-[#E5484D]">
+                                    {clash.recordedAllergy}
+                                  </strong>{" "}
+                                  {ui.doctor.liveClashConflictWord}{" "}
+                                  <strong className="font-bold text-[#0F172A]">
+                                    {clash.drugName}
+                                  </strong>
+                                  .{" "}
+                                  <span className="text-[#475569]">
+                                    {language === "bn"
+                                      ? clash.alternativeSuggestionBn
+                                      : clash.alternativeSuggestionEn}
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+
+                            <label className="flex items-start gap-2.5 rounded-lg border border-red-200 bg-white px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-[#0F172A] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={allergyOverrideAck}
+                                onChange={(e) =>
+                                  setAllergyOverrideAck(e.target.checked)
+                                }
+                                className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#E5484D] text-[#E5484D] focus:ring-[#E5484D]"
+                              />
+                              <span>{ui.doctor.liveClashOverrideLabel}</span>
+                            </label>
+                          </div>
+                        )}
+
+                        <div className="pt-2 space-y-2">
                           <button
                             type="submit"
-                            disabled={savingVisit}
-                            className="min-h-[48px] w-full sm:w-auto rounded-xl bg-[#00635D] px-6 text-sm font-semibold text-white hover:bg-[#004D48] disabled:opacity-50"
+                            disabled={
+                              savingVisit ||
+                              (liveAllergyClashes.length > 0 &&
+                                !allergyOverrideAck)
+                            }
+                            className="min-h-[48px] w-full sm:w-auto rounded-xl bg-[#00635D] px-6 text-sm font-semibold text-white hover:bg-[#004D48] disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             {savingVisit
                               ? ui.doctor.savingClinicalVisit
                               : ui.doctor.saveClinicalVisit}
                           </button>
+                          {liveAllergyClashes.length > 0 &&
+                            !allergyOverrideAck && (
+                              <p className="text-xs font-medium text-[#E5484D]">
+                                {ui.doctor.liveClashBlockedHint}
+                              </p>
+                            )}
                         </div>
                       </form>
                     </section>

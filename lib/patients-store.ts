@@ -69,6 +69,77 @@ export function saveCustomPatientsToStorage(patients: CustomPatient[]) {
   window.dispatchEvent(new Event(CUSTOM_PATIENTS_EVENT));
 }
 
+const EXPLICIT_PATIENT_TRANSIENT_KEYS = [
+  "healp_active_patient",
+  "healp_active_patient_id",
+  "healp_patient_session",
+  "healp_patient_consent",
+  "healp_onboarding_step",
+  "healp_onboarding_state",
+  "healp_onboarding_draft",
+  "healp_last_created_card",
+  "healp_last_created_patient",
+  "healp_created_patient",
+];
+
+const PATIENT_TRANSIENT_PREFIXES = [
+  "healp_patient_",
+  "healp_onboarding_",
+  "healp_last_created_",
+];
+
+/**
+ * Clears active patient session, onboarding, and last-created-card keys from
+ * both localStorage and sessionStorage without touching healp_doctor_session or
+ * the saved custom patients directory (healp_custom_patients_v1).
+ */
+export function clearPatientSessionAndOnboardingStorage() {
+  if (typeof window === "undefined") return;
+
+  const storages: Storage[] = [];
+  try {
+    storages.push(window.localStorage);
+  } catch {
+    // Ignore storage access errors
+  }
+  try {
+    storages.push(window.sessionStorage);
+  } catch {
+    // Ignore storage access errors
+  }
+
+  for (const storage of storages) {
+    try {
+      for (const key of EXPLICIT_PATIENT_TRANSIENT_KEYS) {
+        storage.removeItem(key);
+      }
+
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < storage.length; i += 1) {
+        const key = storage.key(i);
+        if (!key) continue;
+        if (
+          key === CUSTOM_PATIENTS_STORAGE_KEY ||
+          key === "healp_doctor_session"
+        ) {
+          continue;
+        }
+        if (
+          PATIENT_TRANSIENT_PREFIXES.some((prefix) => key.startsWith(prefix))
+        ) {
+          keysToRemove.push(key);
+        }
+      }
+
+      for (const key of keysToRemove) {
+        storage.removeItem(key);
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+}
+
 export function removeCustomPatientFromStorage(patientId: string) {
   const current = parseCustomPatients(getCustomPatientsSnapshot());
   const updated = current.filter((p) => p.id !== patientId);
