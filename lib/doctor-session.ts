@@ -254,6 +254,7 @@ export const DOCTOR_PORTAL_COPY: Record<
       patientViewBadge: string;
       doctorLoginLink: string;
       doctorVerifiedBadge: string;
+      verifiedClinicianMasked: string;
       patientUploadedBadge: string;
       emergencyAuditBadge: string;
     };
@@ -350,6 +351,7 @@ export const DOCTOR_PORTAL_COPY: Record<
       patientViewBadge: "Patient View",
       doctorLoginLink: "Doctor Login →",
       doctorVerifiedBadge: "Doctor-verified",
+      verifiedClinicianMasked: "Verified Clinician (Prior Hospital)",
       patientUploadedBadge: "Patient-uploaded",
       emergencyAuditBadge: "Emergency Break-Glass Audit",
     },
@@ -444,6 +446,7 @@ export const DOCTOR_PORTAL_COPY: Record<
       patientViewBadge: "রোগী ভিউ",
       doctorLoginLink: "ডাক্তার লগ ইন →",
       doctorVerifiedBadge: "ডাক্তার-যাচাইকৃত",
+      verifiedClinicianMasked: "যাচাইকৃত চিকিৎসক (পূর্ববর্তী হাসপাতাল)",
       patientUploadedBadge: "রোগী-আপলোডকৃত",
       emergencyAuditBadge: "জরুরি ব্রেক-গ্লাস অডিট",
     },

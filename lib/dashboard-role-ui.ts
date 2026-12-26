@@ -1565,6 +1565,8 @@ export interface GroupedVisitRecord {
   hospitalName: string | null;
   sourceKind: "doctor" | "patient" | "emergency" | null;
   doctorName?: string;
+  isBreakGlassAudit: boolean;
+  recordIds: number[];
   diagnosis: string | null;
   medicines: string[];
   labResults: string | null;
@@ -1613,6 +1615,7 @@ export function groupVisitHistoryByDate(
   for (const [groupKey, bucket] of buckets.entries()) {
     let sourceKind: "doctor" | "patient" | "emergency" | null = null;
     let doctorName: string | undefined;
+    let isBreakGlassAudit = false;
     let hospitalName: string | null = null;
     let diagnosis: string | null = null;
     let labResults: string | null = null;
@@ -1621,12 +1624,14 @@ export function groupVisitHistoryByDate(
     const stoppedMeds: string[] = [];
     const adviceParts: string[] = [];
     const extraNotes: string[] = [];
+    const recordIds = bucket.items.map((item) => item.id);
     let primaryRecordId = bucket.items[0]?.id ?? 0;
 
     for (const rec of bucket.items) {
       const parsed = parseMemorySourceTag(rec.text);
       if (parsed.sourceKind === "emergency") {
         sourceKind = "emergency";
+        isBreakGlassAudit = true;
       } else if (parsed.sourceKind === "doctor" && sourceKind !== "emergency") {
         sourceKind = "doctor";
         if (parsed.doctorName) doctorName = parsed.doctorName;
@@ -1707,6 +1712,8 @@ export function groupVisitHistoryByDate(
       hospitalName,
       sourceKind,
       doctorName,
+      isBreakGlassAudit,
+      recordIds,
       diagnosis,
       medicines,
       labResults,
@@ -1747,6 +1754,13 @@ export const ROLE_UI_COPY: Record<
       storyNotRecorded: string;
       storyEmptyState: string;
       editInForm: string;
+      immutableAudit: string;
+      hideFromDoctors: string;
+      hiddenFromDoctors: string;
+      hiddenVisitNote: string;
+      maskDoctorTitle: string;
+      maskDoctorLabel: string;
+      maskDoctorHelper: string;
       updateMedTitle: string;
       updateMedSubtitle: string;
       uploadTitle: string;
@@ -1883,6 +1897,14 @@ export const ROLE_UI_COPY: Record<
       storyEmptyState:
         "Once you upload a paper slip or a doctor logs a visit, your health story will appear here.",
       editInForm: "Edit in Form",
+      immutableAudit: "Immutable Audit",
+      hideFromDoctors: "Hide from doctors",
+      hiddenFromDoctors: "Hidden from doctors",
+      hiddenVisitNote: "Hidden from Doctor Portal",
+      maskDoctorTitle: "Doctor Name Privacy",
+      maskDoctorLabel: "Mask previous doctor names from new doctors",
+      maskDoctorHelper:
+        "When ON, new doctors see Verified Clinician (Prior Hospital) instead of personal doctor names. You still see full doctor names here.",
       updateMedTitle: "Need to mark a medicine stopped?",
       updateMedSubtitle:
         "Pick an entry above or write a short note if you stopped a medicine or changed a dose.",
@@ -2038,6 +2060,14 @@ export const ROLE_UI_COPY: Record<
       storyEmptyState:
         "পুরোনো প্রেসক্রিপশন আপলোড করলে বা ডাক্তার ভিজিট লিপিবদ্ধ করলে এখানে আপনার সম্পূর্ণ স্বাস্থ্য বিবরণ দেখাবে।",
       editInForm: "ফর্মে সম্পাদনা করুন",
+      immutableAudit: "অপরিবর্তনীয় অডিট",
+      hideFromDoctors: "ডাক্তারের থেকে লুকান",
+      hiddenFromDoctors: "ডাক্তারের থেকে লুকানো",
+      hiddenVisitNote: "ডাক্তার পোর্টাল থেকে লুকানো",
+      maskDoctorTitle: "ডাক্তারের নাম গোপনীয়তা",
+      maskDoctorLabel: "নতুন ডাক্তারদের কাছ থেকে পূর্বের ডাক্তারের নাম গোপন রাখুন",
+      maskDoctorHelper:
+        "চালু থাকলে নতুন ডাক্তাররা ব্যক্তিগত নামের বদলে যাচাইকৃত চিকিৎসক (পূর্ববর্তী হাসপাতাল) দেখতে পাবেন। আপনি নিজে সম্পূর্ণ নাম দেখতে পাবেন।",
       updateMedTitle: "কোনো ওষুধ বন্ধ হয়েছে?",
       updateMedSubtitle:
         "ওষুধ বন্ধ বা ডোজ পরিবর্তন হলে ওপর থেকে নির্বাচন করুন বা সংক্ষেপে লিখুন।",

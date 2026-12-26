@@ -9,6 +9,8 @@ import {
   CheckCircle2,
   ClipboardList,
   Download,
+  Eye,
+  EyeOff,
   FlaskConical,
   Pill,
   RefreshCw,
@@ -57,6 +59,17 @@ import {
 } from "@/lib/doctor-session";
 
 const emptySubscribe = () => () => {};
+import {
+  clearPatientPrivacyForPatient,
+  getPatientPrivacyServerSnapshot,
+  getPatientPrivacySnapshot,
+  isBreakGlassAuditRecord,
+  isVisitGroupHidden,
+  parsePatientPrivacySettings,
+  setMaskDoctorNamesForPatient,
+  subscribePatientPrivacy,
+  toggleHiddenVisitForPatient,
+} from "@/lib/patient-privacy";
 import {
   detectLiveAllergyClashes,
   extractHealthStory,
@@ -123,7 +136,8 @@ function renderSourceBadge(
     doctorName?: string;
   },
   roleCopy: (typeof DOCTOR_PORTAL_COPY)["en"]["dashboardRole"],
-  extraClassName = ""
+  extraClassName = "",
+  maskDoctorName = false
 ) {
   if (parsed.sourceKind === "emergency") {
     return (
@@ -136,16 +150,17 @@ function renderSourceBadge(
     );
   }
   if (parsed.sourceKind === "doctor") {
+    const label = maskDoctorName
+      ? roleCopy.verifiedClinicianMasked
+      : parsed.doctorName
+        ? `${roleCopy.doctorVerifiedBadge} · ${parsed.doctorName}`
+        : roleCopy.doctorVerifiedBadge;
     return (
       <span
         className={`inline-flex items-center gap-1 rounded-full border border-teal-200 bg-[#ECFDF8] px-2.5 py-0.5 font-sans text-[11px] font-semibold text-[#00635D] ${extraClassName}`}
       >
         <CheckCircle2 className="h-3 w-3 shrink-0" />
-        <span>
-          {parsed.doctorName
-            ? `${roleCopy.doctorVerifiedBadge} · ${parsed.doctorName}`
-            : roleCopy.doctorVerifiedBadge}
-        </span>
+        <span>{label}</span>
       </span>
     );
   }
@@ -311,6 +326,20 @@ export function HealPDashboard({
     getCustomPatientsSnapshot,
     getCustomPatientsServerSnapshot
   );
+
+  const rawPrivacyStore = useSyncExternalStore(
+    subscribePatientPrivacy,
+    getPatientPrivacySnapshot,
+    getPatientPrivacyServerSnapshot
+  );
+
+  const privacySettings = useMemo(
+    () => parsePatientPrivacySettings(rawPrivacyStore, patientId),
+    [rawPrivacyStore, patientId]
+  );
+
+  const maskDoctorNamesForView =
+    role === "doctor" && privacySettings.maskDoctorNames;
 
   const customPatients = useMemo<CustomPatient[]>(
     () => parseCustomPatients(rawCustomPatients),
@@ -517,10 +546,22 @@ export function HealPDashboard({
     targetPatientId: string,
     targetClinic: string,
     targetReason: string,
-    targetLanguage: Language
+    targetLanguage: Language,
+    privacyOverride?: {
+      hiddenRecordIds?: number[];
+      maskDoctorNames?: boolean;
+    }
   ) {
     setGeneratingBriefing(true);
     try {
+      const hiddenRecordIds =
+        privacyOverride?.hiddenRecordIds ??
+        (role === "doctor" && !isEmergencyMode
+          ? privacySettings.hiddenRecordIds
+          : []);
+      const maskDoctorNames =
+        privacyOverride?.maskDoctorNames ?? privacySettings.maskDoctorNames;
+
       const res = await fetch("/api/briefing", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -529,6 +570,8 @@ export function HealPDashboard({
           currentHospital: targetClinic,
           reasonForVisit: targetReason,
           language: targetLanguage,
+          hiddenRecordIds,
+          maskDoctorNames,
         }),
       });
 
@@ -586,7 +629,13 @@ export function HealPDashboard({
           patientId,
           doctorSession?.clinic || "Primary Clinic",
           resolvedPatient.defaultReason,
-          language
+          language,
+          {
+            hiddenRecordIds: isEmergencyMode
+              ? []
+              : privacySettings.hiddenRecordIds,
+            maskDoctorNames: privacySettings.maskDoctorNames,
+          }
         );
       }
     }
@@ -818,6 +867,10 @@ export function HealPDashboard({
           patientId: activePatient.id,
           query: trimmed,
           language,
+          hiddenRecordIds: isEmergencyMode
+            ? []
+            : privacySettings.hiddenRecordIds,
+          maskDoctorNames: privacySettings.maskDoctorNames,
         }),
       });
 
@@ -984,6 +1037,7 @@ export function HealPDashboard({
       }
 
       removeCustomPatientFromStorage(activePatient.id);
+      clearPatientPrivacyForPatient(activePatient.id);
       setShowForgetModal(false);
       router.push(language === "bn" ? "/patients?lang=bn" : "/patients");
     } catch (err) {
@@ -996,11 +1050,32 @@ export function HealPDashboard({
     }
   }
 
+  const visibleMemoryRecords = useMemo(() => {
+    if (
+      role !== "doctor" ||
+      isEmergencyMode ||
+      privacySettings.hiddenRecordIds.length === 0
+    ) {
+      return memoryRecords;
+    }
+    const hiddenSet = new Set(privacySettings.hiddenRecordIds);
+    return memoryRecords.filter(
+      (rec) => isBreakGlassAuditRecord(rec.text) || !hiddenSet.has(rec.id)
+    );
+  }, [role, isEmergencyMode, memoryRecords, privacySettings.hiddenRecordIds]);
+
+  const effectiveCompleteHistoryForRole =
+    role === "doctor" &&
+    !isEmergencyMode &&
+    privacySettings.hiddenRecordIds.length > 0
+      ? null
+      : completeHistory;
+
   const timelineSummary = useMemo(
     () =>
       extractPatientTimelineSummary(
-        completeHistory,
-        memoryRecords,
+        effectiveCompleteHistoryForRole,
+        visibleMemoryRecords,
         matchedCustomProfile?.allergies,
         {
           extraAllergies: optimisticAllergies,
@@ -1009,8 +1084,8 @@ export function HealPDashboard({
         }
       ),
     [
-      completeHistory,
-      memoryRecords,
+      effectiveCompleteHistoryForRole,
+      visibleMemoryRecords,
       matchedCustomProfile,
       optimisticAllergies,
       optimisticMedicines,
@@ -1048,19 +1123,34 @@ export function HealPDashboard({
   const healthStory = useMemo(
     () =>
       extractHealthStory(
-        completeHistory,
-        memoryRecords,
+        effectiveCompleteHistoryForRole,
+        visibleMemoryRecords,
         timelineSummary,
         language,
         optimisticSnapshot ?? undefined
       ),
-    [completeHistory, memoryRecords, timelineSummary, language, optimisticSnapshot]
+    [
+      effectiveCompleteHistoryForRole,
+      visibleMemoryRecords,
+      timelineSummary,
+      language,
+      optimisticSnapshot,
+    ]
   );
 
-  const groupedVisits = useMemo(
-    () => groupVisitHistoryByDate(memoryRecords, language),
-    [memoryRecords, language]
-  );
+  const groupedVisits = useMemo(() => {
+    const groups = groupVisitHistoryByDate(visibleMemoryRecords, language);
+    if (role !== "doctor") {
+      return groups;
+    }
+    return groups.filter(
+      (visit) =>
+        !visit.isBreakGlassAudit &&
+        visit.sourceKind !== "emergency" &&
+        (isEmergencyMode ||
+          !isVisitGroupHidden(privacySettings, visit.groupKey, visit.recordIds))
+    );
+  }, [visibleMemoryRecords, language, role, isEmergencyMode, privacySettings]);
 
   function buildCarePlanSpeechText(): string {
     const parts: string[] = [];
@@ -1304,98 +1394,163 @@ export function HealPDashboard({
 
     return (
       <div className="space-y-3">
-        {groupedVisits.map((visit) => (
-          <div
-            key={visit.groupKey}
-            className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4"
-          >
-            <div className="space-y-2.5 min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-xs font-bold text-[#0F172A]">
-                  {visit.formattedDate}
-                </span>
-                {visit.hospitalName && (
-                  <span className="text-xs font-medium text-[#475569]">
-                    · {visit.hospitalName}
+        {groupedVisits.map((visit) => {
+          const isHidden =
+            role !== "doctor" &&
+            !visit.isBreakGlassAudit &&
+            isVisitGroupHidden(
+              privacySettings,
+              visit.groupKey,
+              visit.recordIds
+            );
+
+          return (
+            <div
+              key={visit.groupKey}
+              className={`rounded-xl border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 transition ${
+                isHidden
+                  ? "border-slate-300 bg-slate-50/80"
+                  : "border-slate-200 bg-white"
+              }`}
+            >
+              <div className="space-y-2.5 min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-xs font-bold text-[#0F172A]">
+                    {visit.formattedDate}
                   </span>
-                )}
-                {renderSourceBadge(visit, roleCopy)}
-              </div>
-
-              {visit.diagnosis && (
-                <p className="text-sm font-semibold text-[#0F172A] leading-relaxed">
-                  {visit.diagnosis}
-                </p>
-              )}
-
-              {visit.medicines.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {visit.medicines.map((med) => (
-                    <span
-                      key={med}
-                      className="inline-flex items-center rounded-full bg-[#ECFDF8] border border-[#00635D]/20 px-2.5 py-0.5 text-xs font-semibold text-[#00635D]"
-                    >
-                      {med}
+                  {visit.hospitalName && (
+                    <span className="text-xs font-medium text-[#475569]">
+                      · {visit.hospitalName}
                     </span>
-                  ))}
-                </div>
-              )}
-
-              {visit.labResults && (
-                <p className="text-xs text-[#475569] leading-relaxed">
-                  <span className="font-semibold text-[#0F172A]">
-                    {ui.patient.storyLabsLabel}:
-                  </span>{" "}
-                  {visit.labResults}
-                </p>
-              )}
-
-              {visit.advice && (
-                <div className="rounded-lg border border-teal-200/70 bg-[#ECFDF8]/70 px-3 py-2 text-xs text-[#0F172A] leading-relaxed">
-                  <span className="font-semibold text-[#00635D]">
-                    {ui.patient.storyAdviceLabel}:
-                  </span>{" "}
-                  {visit.advice}
-                </div>
-              )}
-
-              {visit.allergies.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {visit.allergies.map((allergy) => (
-                    <span
-                      key={allergy}
-                      className="inline-flex items-center rounded-full bg-red-50 border border-red-200 px-2.5 py-0.5 text-xs font-bold text-[#E5484D]"
-                    >
-                      {allergy}
+                  )}
+                  {renderSourceBadge(
+                    visit,
+                    roleCopy,
+                    "",
+                    maskDoctorNamesForView
+                  )}
+                  {isHidden && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#475569]">
+                      <EyeOff className="h-3 w-3 shrink-0" />
+                      <span>{ui.patient.hiddenVisitNote}</span>
                     </span>
-                  ))}
+                  )}
                 </div>
-              )}
 
-              {!visit.diagnosis &&
-                visit.medicines.length === 0 &&
-                !visit.labResults &&
-                visit.extraNotes.length > 0 && (
-                  <p className="text-sm text-[#0F172A] leading-relaxed">
-                    {visit.extraNotes.join(" · ")}
+                {visit.diagnosis && (
+                  <p className="text-sm font-semibold text-[#0F172A] leading-relaxed">
+                    {visit.diagnosis}
                   </p>
                 )}
-            </div>
 
-            {showEditButton && (
-              <button
-                type="button"
-                onClick={() => {
-                  setCorrectionMemoryId(String(visit.primaryRecordId));
-                  setUpdatedMedicineText(visit.editSummaryText);
-                }}
-                className="shrink-0 self-start rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-slate-100"
-              >
-                {ui.patient.editInForm}
-              </button>
-            )}
-          </div>
-        ))}
+                {visit.medicines.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {visit.medicines.map((med) => (
+                      <span
+                        key={med}
+                        className="inline-flex items-center rounded-full bg-[#ECFDF8] border border-[#00635D]/20 px-2.5 py-0.5 text-xs font-semibold text-[#00635D]"
+                      >
+                        {med}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {visit.labResults && (
+                  <p className="text-xs text-[#475569] leading-relaxed">
+                    <span className="font-semibold text-[#0F172A]">
+                      {ui.patient.storyLabsLabel}:
+                    </span>{" "}
+                    {visit.labResults}
+                  </p>
+                )}
+
+                {visit.advice && (
+                  <div className="rounded-lg border border-teal-200/70 bg-[#ECFDF8]/70 px-3 py-2 text-xs text-[#0F172A] leading-relaxed">
+                    <span className="font-semibold text-[#00635D]">
+                      {ui.patient.storyAdviceLabel}:
+                    </span>{" "}
+                    {visit.advice}
+                  </div>
+                )}
+
+                {visit.allergies.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {visit.allergies.map((allergy) => (
+                      <span
+                        key={allergy}
+                        className="inline-flex items-center rounded-full bg-red-50 border border-red-200 px-2.5 py-0.5 text-xs font-bold text-[#E5484D]"
+                      >
+                        {allergy}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {!visit.diagnosis &&
+                  visit.medicines.length === 0 &&
+                  !visit.labResults &&
+                  visit.extraNotes.length > 0 && (
+                    <p className="text-sm text-[#0F172A] leading-relaxed">
+                      {visit.extraNotes.join(" · ")}
+                    </p>
+                  )}
+              </div>
+
+              {showEditButton && (
+                <div className="flex flex-wrap sm:flex-col items-start sm:items-end gap-2 shrink-0">
+                  {visit.isBreakGlassAudit ||
+                  visit.sourceKind === "emergency" ? (
+                    <span className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 px-3 py-1.5 text-xs font-semibold text-[#64748B]">
+                      {ui.patient.immutableAudit}
+                    </span>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCorrectionMemoryId(String(visit.primaryRecordId));
+                          setUpdatedMedicineText(visit.editSummaryText);
+                        }}
+                        className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-slate-100"
+                      >
+                        {ui.patient.editInForm}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          toggleHiddenVisitForPatient(
+                            activePatient.id,
+                            visit.groupKey,
+                            visit.recordIds
+                          )
+                        }
+                        aria-pressed={isHidden}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                          isHidden
+                            ? "border-[#00635D]/35 bg-[#ECFDF8] text-[#00635D] hover:bg-teal-100/70"
+                            : "border-slate-300 bg-white text-[#475569] hover:border-slate-400 hover:text-[#0F172A]"
+                        }`}
+                      >
+                        {isHidden ? (
+                          <EyeOff className="h-3.5 w-3.5 shrink-0" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <span>
+                          {isHidden
+                            ? ui.patient.hiddenFromDoctors
+                            : ui.patient.hideFromDoctors}
+                        </span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
     );
   }
@@ -1895,7 +2050,7 @@ export function HealPDashboard({
                     </section>
 
                     {/* Consent Status */}
-                    <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xs space-y-3">
+                    <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xs space-y-4">
                       <div className="flex items-center gap-2 text-sm font-bold text-[#0F172A]">
                         <ShieldCheck className="h-4 w-4 text-[#00635D]" />
                         <span>{ui.patient.privacyConsentTitle}</span>
@@ -1910,6 +2065,34 @@ export function HealPDashboard({
                         />
                         <span>{ui.patient.privacyConsentToggle}</span>
                       </label>
+
+                      <div className="rounded-xl border border-slate-200 bg-[#F8FAFB] p-4 space-y-2">
+                        <div className="text-xs font-extrabold uppercase tracking-wider text-[#00635D] flex items-center gap-1.5">
+                          <EyeOff className="h-3.5 w-3.5 shrink-0" />
+                          <span>{ui.patient.maskDoctorTitle}</span>
+                        </div>
+                        <label className="flex items-start gap-3 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={privacySettings.maskDoctorNames}
+                            onChange={(e) =>
+                              setMaskDoctorNamesForPatient(
+                                activePatient.id,
+                                e.target.checked
+                              )
+                            }
+                            className="mt-0.5 h-5 w-5 shrink-0 rounded border-slate-300 text-[#00635D] focus:ring-[#00635D]"
+                          />
+                          <div className="space-y-1">
+                            <span className="block text-xs sm:text-sm font-semibold text-[#0F172A]">
+                              {ui.patient.maskDoctorLabel}
+                            </span>
+                            <span className="block text-xs text-[#475569] leading-relaxed">
+                              {ui.patient.maskDoctorHelper}
+                            </span>
+                          </div>
+                        </label>
+                      </div>
                     </section>
 
                     {/* Erase My Medical Memory */}
@@ -2177,7 +2360,9 @@ export function HealPDashboard({
                                   sourceKind: askMemoryResult.sourceKind,
                                   doctorName: askMemoryResult.doctorName,
                                 },
-                                roleCopy
+                                roleCopy,
+                                "",
+                                maskDoctorNamesForView
                               )}
                             </div>
                             <p className="text-sm font-medium text-[#0F172A] leading-relaxed">
@@ -2296,7 +2481,8 @@ export function HealPDashboard({
                                         {renderSourceBadge(
                                           parsed,
                                           roleCopy,
-                                          "ml-2"
+                                          "ml-2",
+                                          maskDoctorNamesForView
                                         )}
                                       </li>
                                     );
