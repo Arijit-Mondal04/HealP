@@ -858,11 +858,13 @@ export function extractHealthStory(
       : null;
   const cleanedSummary = rawMemoryText ? cleanClinicalText(rawMemoryText) : "";
 
-  const sortedRecords = [...records].sort((a, b) => {
-    const dateA = extractClinicalDateFromText(a.text) || a.learned_at || a.said_at || "";
-    const dateB = extractClinicalDateFromText(b.text) || b.learned_at || b.said_at || "";
-    return dateB.localeCompare(dateA) || b.id - a.id;
-  });
+  const sortedRecords = [...records]
+    .filter((r) => !/^\s*\[Patient Profile\]/i.test(r.text))
+    .sort((a, b) => {
+      const dateA = extractClinicalDateFromText(a.text) || a.learned_at || a.said_at || "";
+      const dateB = extractClinicalDateFromText(b.text) || b.learned_at || b.said_at || "";
+      return dateB.localeCompare(dateA) || b.id - a.id;
+    });
 
   let diagnosis: string | null = optimistic?.diagnosis?.trim()
     ? cleanClinicalText(optimistic.diagnosis)
@@ -1586,6 +1588,8 @@ export function groupVisitHistoryByDate(
   >();
 
   for (const rec of records) {
+    if (/^\s*\[Patient Profile\]/i.test(rec.text)) continue;
+
     const clinicalDate = extractClinicalDateFromText(rec.text);
     const fallbackDate =
       (rec.said_at ? String(rec.said_at).slice(0, 10) : null) ||

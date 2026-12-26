@@ -29,6 +29,7 @@ import {
   getCustomPatientsServerSnapshot,
   getCustomPatientsSnapshot,
   HEALP_ID_PATTERN,
+  hydratePatientProfileFromServer,
   parseCustomPatients,
   subscribeCustomPatients,
 } from "@/lib/patients-store";
@@ -165,7 +166,7 @@ export function DoctorPortal({
     setResendTimer(30);
   }
 
-  function handleVerifyAndOpen() {
+  async function handleVerifyAndOpen() {
     setPatientIdError(null);
     setOtpError(null);
 
@@ -184,6 +185,16 @@ export function DoctorPortal({
       customPatients.find((p) => p.id.toLowerCase() === trimmed.toLowerCase()) ??
       DEMO_PATIENTS.find((p) => p.id.toLowerCase() === trimmed.toLowerCase());
     const resolvedId = exactStored ? exactStored.id : trimmed;
+
+    const isDemo = DEMO_PATIENTS.some(
+      (d) => d.id.toLowerCase() === resolvedId.toLowerCase()
+    );
+    const localProfile = customPatients.find(
+      (p) => p.id.toLowerCase() === resolvedId.toLowerCase()
+    );
+    if (!isDemo && (!localProfile?.name || !localProfile?.ageGender)) {
+      await hydratePatientProfileFromServer(resolvedId);
+    }
 
     saveDoctorSession({
       name: activeDoctor.name,

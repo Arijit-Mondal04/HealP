@@ -117,6 +117,8 @@ export interface PortalDictionary {
     lockNote: string;
     verifyAndOpenButton: string;
     changeIdentifier: string;
+    scanQrButton: string;
+    scannedPrefix: string;
   };
   demoDrawer: {
     triggerLabel: string;
@@ -280,6 +282,8 @@ export const PORTAL_COPY: Record<Language, PortalDictionary> = {
         "For your safety, your medical records open only after you approve this OTP.",
       verifyAndOpenButton: "Verify & open dashboard",
       changeIdentifier: "Use a different ID or mobile",
+      scanQrButton: "Scan HealP ID QR",
+      scannedPrefix: "Scanned",
     },
     demoDrawer: {
       triggerLabel: "Try with demo data",
@@ -441,6 +445,8 @@ export const PORTAL_COPY: Record<Language, PortalDictionary> = {
         "আপনার নিরাপত্তার জন্য, এই OTP অনুমোদন করার পরই আপনার মেডিকেল রেকর্ড খুলবে।",
       verifyAndOpenButton: "যাচাই করে ড্যাশবোর্ড খুলুন",
       changeIdentifier: "অন্য ID বা মোবাইল নম্বর ব্যবহার করুন",
+      scanQrButton: "HealP ID QR স্ক্যান করুন",
+      scannedPrefix: "স্ক্যান সম্পন্ন",
     },
     demoDrawer: {
       triggerLabel: "ডেমো ডেটা দিয়ে দেখুন",

@@ -29,16 +29,19 @@ import {
   downloadHealPCardPng,
   PhysicalHealPCard,
 } from "@/components/portal/PhysicalHealPCard";
-import { KOLKATA_HOSPITALS } from "@/lib/hospitals";
+import { DEMO_PATIENTS, KOLKATA_HOSPITALS } from "@/lib/hospitals";
 import { TRANSLATIONS, type Language } from "@/lib/i18n";
 import {
   clearPatientSessionAndOnboardingStorage,
+  extractPatientProfileFromMemory,
   getCustomPatientsServerSnapshot,
   getCustomPatientsSnapshot,
+  hydratePatientProfileFromServer,
   parseCustomPatients,
   removeCustomPatientFromStorage,
   resolvePatientDisplay,
   subscribeCustomPatients,
+  upsertCustomPatientInStorage,
   type CustomPatient,
 } from "@/lib/patients-store";
 import {
@@ -315,13 +318,26 @@ export function HealPDashboard({
   );
 
   const matchedCustomProfile = useMemo(
-    () => customPatients.find((p) => p.id === patientId) ?? null,
+    () =>
+      customPatients.find(
+        (p) => p.id.toLowerCase() === patientId.toLowerCase()
+      ) ?? null,
     [customPatients, patientId]
   );
 
+  const [prevHydrationPatientId, setPrevHydrationPatientId] = useState(patientId);
+  const [hydratedProfile, setHydratedProfile] = useState<CustomPatient | null>(
+    null
+  );
+  if (prevHydrationPatientId !== patientId) {
+    setPrevHydrationPatientId(patientId);
+    setHydratedProfile(null);
+  }
+
   const resolvedPatient = useMemo(
-    () => resolvePatientDisplay(patientId, customPatients, language),
-    [patientId, customPatients, language]
+    () =>
+      resolvePatientDisplay(patientId, customPatients, language, hydratedProfile),
+    [patientId, customPatients, language, hydratedProfile]
   );
 
   const activePatient = {
@@ -473,6 +489,20 @@ export function HealPDashboard({
 
       setCompleteHistory(data.completeHistory);
       setMemoryRecords(data.records ?? []);
+
+      const isDemo = DEMO_PATIENTS.some(
+        (d) => d.id.toLowerCase() === targetPatientId.toLowerCase()
+      );
+      if (!isDemo) {
+        const memoryProfile = extractPatientProfileFromMemory(targetPatientId, [
+          ...(data.records ?? []).map((r) => r.text),
+          data.completeHistory,
+        ]);
+        if (memoryProfile) {
+          setHydratedProfile(memoryProfile);
+          upsertCustomPatientInStorage(memoryProfile);
+        }
+      }
     } catch (err) {
       setErrorBanner({
         error:
@@ -533,7 +563,24 @@ export function HealPDashboard({
     if (!isDoctorAuthorized) return;
     let cancelled = false;
     async function initLoad() {
-      await loadPatientMemory(patientId);
+      const isDemo = DEMO_PATIENTS.some(
+        (d) => d.id.toLowerCase() === patientId.toLowerCase()
+      );
+      const needsProfileHydration =
+        !isDemo &&
+        (!matchedCustomProfile?.name || !matchedCustomProfile?.ageGender);
+
+      await Promise.all([
+        loadPatientMemory(patientId),
+        needsProfileHydration
+          ? hydratePatientProfileFromServer(patientId).then((profile) => {
+              if (!cancelled && profile) {
+                setHydratedProfile(profile);
+              }
+            })
+          : Promise.resolve(),
+      ]);
+
       if (!cancelled && role === "doctor") {
         await runBriefingFetch(
           patientId,

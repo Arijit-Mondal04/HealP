@@ -69,6 +69,66 @@ export function saveCustomPatientsToStorage(patients: CustomPatient[]) {
   window.dispatchEvent(new Event(CUSTOM_PATIENTS_EVENT));
 }
 
+function mergeDefinedProfileFields(
+  existing: CustomPatient,
+  incoming: CustomPatient
+): CustomPatient {
+  return {
+    ...existing,
+    id: existing.id || incoming.id,
+    name: incoming.name?.trim() || existing.name,
+    ageGender: incoming.ageGender?.trim() || existing.ageGender,
+    dob: incoming.dob?.trim() || existing.dob,
+    sex: incoming.sex || existing.sex,
+    preferredLanguage: incoming.preferredLanguage || existing.preferredLanguage,
+    mobile: incoming.mobile?.trim() || existing.mobile,
+    guardianName: incoming.guardianName?.trim() || existing.guardianName,
+    locality: incoming.locality?.trim() || existing.locality,
+    bloodGroup: incoming.bloodGroup?.trim() || existing.bloodGroup,
+    allergies:
+      incoming.allergies && incoming.allergies.length > 0
+        ? incoming.allergies
+        : existing.allergies,
+    emergencyContact:
+      incoming.emergencyContact?.trim() || existing.emergencyContact,
+    abhaNumber: incoming.abhaNumber?.trim() || existing.abhaNumber,
+    createdAt: existing.createdAt || incoming.createdAt,
+  };
+}
+
+export function upsertCustomPatientInStorage(profile: CustomPatient) {
+  if (typeof window === "undefined") return;
+  const trimmedId = profile.id.trim();
+  const trimmedName = profile.name.trim();
+  if (!trimmedId || !trimmedName) return;
+
+  const current = parseCustomPatients(getCustomPatientsSnapshot());
+  const existingIdx = current.findIndex(
+    (p) => p.id.toLowerCase() === trimmedId.toLowerCase()
+  );
+
+  if (existingIdx >= 0) {
+    const merged = mergeDefinedProfileFields(current[existingIdx], {
+      ...profile,
+      id: current[existingIdx].id,
+      name: trimmedName,
+    });
+    const next = [...current];
+    next[existingIdx] = merged;
+    saveCustomPatientsToStorage(next);
+    return;
+  }
+
+  saveCustomPatientsToStorage([
+    {
+      ...profile,
+      id: trimmedId,
+      name: trimmedName,
+    },
+    ...current,
+  ]);
+}
+
 const EXPLICIT_PATIENT_TRANSIENT_KEYS = [
   "healp_active_patient",
   "healp_active_patient_id",
@@ -276,7 +336,8 @@ export function formatPatientIdAsName(patientId: string): string {
 export function resolvePatientDisplay(
   patientId: string,
   customPatients: CustomPatient[],
-  language: Language
+  language: Language,
+  hydratedFallback?: CustomPatient | null
 ): {
   name: string;
   ageGender?: string;
@@ -284,7 +345,10 @@ export function resolvePatientDisplay(
   defaultClashCheck: string;
   sampleVisit: (typeof DEMO_PATIENTS)[number]["sampleVisit"];
 } {
-  const demo = DEMO_PATIENTS.find((p) => p.id === patientId);
+  const normalizedTarget = patientId.trim().toLowerCase();
+  const demo = DEMO_PATIENTS.find(
+    (p) => p.id.toLowerCase() === normalizedTarget
+  );
   if (demo) {
     return {
       name: language === "bn" ? demo.nameBn : demo.name,
@@ -295,11 +359,22 @@ export function resolvePatientDisplay(
     };
   }
 
-  const custom = customPatients.find((p) => p.id === patientId);
-  if (custom) {
+  const custom = customPatients.find(
+    (p) => p.id.toLowerCase() === normalizedTarget
+  );
+  const resolved =
+    custom && hydratedFallback && hydratedFallback.id.toLowerCase() === normalizedTarget
+      ? mergeDefinedProfileFields(custom, hydratedFallback)
+      : custom ??
+        (hydratedFallback &&
+        hydratedFallback.id.toLowerCase() === normalizedTarget
+          ? hydratedFallback
+          : null);
+
+  if (resolved) {
     return {
-      name: custom.name,
-      ageGender: custom.ageGender,
+      name: resolved.name,
+      ageGender: resolved.ageGender,
       defaultReason: "Follow-up evaluation across hospitals",
       defaultClashCheck: "Amoxicillin",
       sampleVisit: DEMO_PATIENTS[0].sampleVisit,
@@ -312,4 +387,214 @@ export function resolvePatientDisplay(
     defaultClashCheck: "Amoxicillin",
     sampleVisit: DEMO_PATIENTS[0].sampleVisit,
   };
+}
+
+const INVALID_PROFILE_NAME_RE =
+  /^(?:dr\.?\s|patient$|unknown|none|not\s+specified|hp[-\s]?\d{4}[-\s]?\d{4}|patient[_\s-])/i;
+const HOSPITAL_NAME_NOISE_RE =
+  /\b(?:hospital|medical\s+college|clinic|polyclinic|opd)\b/i;
+
+function normalizeSexValue(raw?: string | null): PatientSex | undefined {
+  if (!raw) return undefined;
+  const lower = raw.trim().toLowerCase();
+  if (lower === "m" || lower === "male") return "male";
+  if (lower === "f" || lower === "female") return "female";
+  if (lower === "other" || lower === "o") return "other";
+  return undefined;
+}
+
+function formatSexDisplayLabel(sex: PatientSex): string {
+  return sex === "male" ? "Male" : sex === "female" ? "Female" : "Other";
+}
+
+function sanitizeExtractedName(raw: string): string | null {
+  const cleaned = raw
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/[.;,:\s]+$/, "")
+    .trim();
+  if (cleaned.length < 2 || cleaned.length > 80) return null;
+  if (INVALID_PROFILE_NAME_RE.test(cleaned)) return null;
+  if (HOSPITAL_NAME_NOISE_RE.test(cleaned)) return null;
+  return cleaned;
+}
+
+/**
+ * Parses patient identity metadata (name, age/gender, DOB, sex, blood group,
+ * and baseline allergies) from Geniffy memory text strings and records.
+ */
+export function extractPatientProfileFromMemory(
+  patientId: string,
+  sources: Array<string | null | undefined>
+): CustomPatient | null {
+  let name: string | null = null;
+  let ageGender: string | undefined;
+  let dob: string | undefined;
+  let sex: PatientSex | undefined;
+  let ageNumber: number | null = null;
+  let bloodGroup: string | undefined;
+  const allergyList: string[] = [];
+
+  for (const rawSource of sources) {
+    if (!rawSource || /nothing is known about this patient yet/i.test(rawSource)) {
+      continue;
+    }
+
+    const lines = rawSource
+      .replace(/\|/g, "\n")
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    for (const line of lines) {
+      const strippedLine = line
+        .replace(/^\[Patient Profile\]\s*/i, "")
+        .replace(/\[(?:Conversation|Session|Memory|Recorded)[^\]]*\]/gi, " ")
+        .trim();
+
+      if (!name) {
+        const namePatterns = [
+          /(?:Patient(?:'s)?\s+(?:Full\s+)?Name|Full\s+Name)\s*(?::|-|is)\s*([^|.\n;()]+)/i,
+          /(?:The\s+user(?:'s)?|Patient)\s+name\s+is\s+([^|.\n;()]+)/i,
+          /^(?:[-•*]\s*)?Name\s*[:\-]\s*([^|.\n;()]+)/i,
+        ];
+        for (const pat of namePatterns) {
+          const match = strippedLine.match(pat);
+          if (match?.[1]) {
+            const candidate = sanitizeExtractedName(match[1]);
+            if (candidate) {
+              name = candidate;
+              break;
+            }
+          }
+        }
+      }
+
+      if (!dob) {
+        const dobMatch = strippedLine.match(
+          /\b(?:DOB|Date\s+of\s+Birth)\s*[:\-]\s*(\d{4}-\d{2}-\d{2})\b/i
+        );
+        if (dobMatch?.[1]) {
+          dob = dobMatch[1];
+        }
+      }
+
+      if (!ageGender) {
+        const ageSexLabelMatch = strippedLine.match(
+          /\bAge\s*\/\s*(?:Gender|Sex)\s*[:\-]\s*(\d{1,3}\s*\/\s*(?:Male|Female|Other))\b/i
+        );
+        if (ageSexLabelMatch?.[1]) {
+          const parts = ageSexLabelMatch[1].split("/").map((p) => p.trim());
+          const parsedSex = normalizeSexValue(parts[1]);
+          if (parsedSex) {
+            sex = parsedSex;
+            ageGender = `${parts[0]} / ${formatSexDisplayLabel(parsedSex)}`;
+          }
+        }
+      }
+
+      if (ageNumber === null) {
+        const ageMatch =
+          strippedLine.match(/\bAge\s*(?::|-|is)\s*(\d{1,3})\b/i) ??
+          strippedLine.match(/\b(\d{1,3})[\s-]*(?:years?\s+old|yrs?|y\/o)\b/i);
+        if (ageMatch?.[1]) {
+          const n = Number(ageMatch[1]);
+          if (n >= 0 && n <= 130) ageNumber = n;
+        }
+      }
+
+      if (!sex) {
+        const sexMatch =
+          strippedLine.match(
+            /\b(?:Gender|Sex)\s*(?::|-|is)\s*(Male|Female|Other|M|F)\b/i
+          ) ??
+          strippedLine.match(
+            /\b\d{1,3}\s*(?:years?\s+old|yrs?|y\/o|\/)\s*(Male|Female|Other)\b/i
+          );
+        if (sexMatch?.[1]) {
+          sex = normalizeSexValue(sexMatch[1]);
+        }
+      }
+
+      if (!bloodGroup) {
+        const bloodMatch = strippedLine.match(
+          /\bBlood\s*Group\s*[:\-]\s*((?:A|B|AB|O)[+-])\b/i
+        );
+        if (bloodMatch?.[1]) {
+          bloodGroup = bloodMatch[1].toUpperCase();
+        }
+      }
+
+      if (/^\[Patient Profile\]/i.test(line) || /\bKnown\s+Allergies\s*[:\-]/i.test(strippedLine)) {
+        const allergyMatch = strippedLine.match(
+          /\bKnown\s+Allergies\s*[:\-]\s*([^|\n]+)/i
+        );
+        if (allergyMatch?.[1]) {
+          for (const part of allergyMatch[1].split(/[,;]/)) {
+            const clean = part.trim();
+            if (clean && !/^none$/i.test(clean) && !allergyList.includes(clean)) {
+              allergyList.push(clean);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (!ageGender) {
+    const computedAge = ageNumber ?? computeAgeFromDob(dob);
+    if (computedAge !== null && sex) {
+      ageGender = `${computedAge} / ${formatSexDisplayLabel(sex)}`;
+    } else if (sex) {
+      ageGender = formatSexDisplayLabel(sex);
+    } else if (computedAge !== null) {
+      ageGender = `${computedAge} yrs`;
+    }
+  }
+
+  if (!name && !ageGender) {
+    return null;
+  }
+
+  return {
+    id: patientId.trim(),
+    name: name || formatPatientIdAsName(patientId),
+    ageGender,
+    dob,
+    sex,
+    bloodGroup,
+    allergies: allergyList.length > 0 ? allergyList : undefined,
+  };
+}
+
+/**
+ * Fetches patient profile metadata from the server-side Geniffy lookup
+ * and syncs it into localStorage so header, initials, and ID card stay hydrated.
+ */
+export async function hydratePatientProfileFromServer(
+  patientId: string
+): Promise<CustomPatient | null> {
+  const trimmed = patientId.trim();
+  if (!trimmed) return null;
+
+  try {
+    const res = await fetch(
+      `/api/patient-profile?patientId=${encodeURIComponent(trimmed)}`,
+      { method: "GET" }
+    );
+    if (!res.ok) return null;
+
+    const data = (await res.json()) as {
+      found?: boolean;
+      profile?: CustomPatient | null;
+    };
+
+    if (data.found && data.profile?.name) {
+      upsertCustomPatientInStorage(data.profile);
+      return data.profile;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }

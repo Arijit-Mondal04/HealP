@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
@@ -7,11 +8,13 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   ArrowRight,
   Check,
+  CheckCircle2,
   ChevronDown,
   Download,
   Globe,
   Lock,
   Plus,
+  QrCode,
   ShieldCheck,
   Trash2,
   UserCheck,
@@ -30,6 +33,7 @@ import {
   getCustomPatientsServerSnapshot,
   getCustomPatientsSnapshot,
   HEALP_ID_PATTERN,
+  hydratePatientProfileFromServer,
   maskPatientName,
   normalizeIndianMobile,
   parseCustomPatients,
@@ -46,6 +50,14 @@ import {
   downloadHealPCardPng,
   PhysicalHealPCard,
 } from "@/components/portal/PhysicalHealPCard";
+
+const PatientQrScannerModal = dynamic(
+  () =>
+    import("@/components/portal/PatientQrScannerModal").then(
+      (mod) => mod.PatientQrScannerModal
+    ),
+  { ssr: false }
+);
 
 interface PatientPortalProps {
   initialLanguage?: Language;
@@ -134,6 +146,10 @@ export function PatientPortal({ initialLanguage = "en" }: PatientPortalProps) {
 
   // Returning patient login state
   const [loginIdentifier, setLoginIdentifier] = useState("");
+  const [loginScannerOpen, setLoginScannerOpen] = useState(false);
+  const [loginScannedBadgeId, setLoginScannedBadgeId] = useState<string | null>(
+    null
+  );
   const [loginTargetId, setLoginTargetId] = useState<string | null>(null);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loginOtpDigits, setLoginOtpDigits] = useState<string[]>([
@@ -146,6 +162,7 @@ export function PatientPortal({ initialLanguage = "en" }: PatientPortalProps) {
   ]);
   const [loginOtpError, setLoginOtpError] = useState<string | null>(null);
   const [loginResendTimer, setLoginResendTimer] = useState(0);
+  const [hydratingLogin, setHydratingLogin] = useState(false);
 
   // Collapsed demo drawer & deletion state
   const [demoDrawerOpen, setDemoDrawerOpen] = useState(false);
@@ -182,6 +199,8 @@ export function PatientPortal({ initialLanguage = "en" }: PatientPortalProps) {
         setMode("register");
         setStep(1);
         setCreatedPatient(null);
+        setLoginScannerOpen(false);
+        setLoginScannedBadgeId(null);
       }
     };
 
@@ -204,6 +223,8 @@ export function PatientPortal({ initialLanguage = "en" }: PatientPortalProps) {
 
   function switchMode(nextMode: PortalMode) {
     setMode(nextMode);
+    setLoginScannerOpen(false);
+    setLoginScannedBadgeId(null);
     setLoginError(null);
     setLoginOtpError(null);
     setStep2Error(null);
@@ -308,6 +329,26 @@ export function PatientPortal({ initialLanguage = "en" }: PatientPortalProps) {
     saveCustomPatientsToStorage([newProfile, ...customPatients]);
     setCreatedPatient(newProfile);
     setStep("success");
+
+    // Persist consented registration metadata into the patient's isolated Geniffy space
+    void fetch("/api/patient-profile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        patientId: newProfile.id,
+        consent: true,
+        name: newProfile.name,
+        ageGender: newProfile.ageGender,
+        dob: newProfile.dob,
+        sex: newProfile.sex,
+        preferredLanguage: newProfile.preferredLanguage,
+        bloodGroup: newProfile.bloodGroup,
+        allergies: newProfile.allergies,
+        locality: newProfile.locality,
+      }),
+    }).catch(() => {
+      // Non-blocking: localStorage profile remains active immediately
+    });
   }
 
   function handleResetForNewRegistration() {
@@ -377,13 +418,31 @@ export function PatientPortal({ initialLanguage = "en" }: PatientPortalProps) {
     setLoginResendTimer(30);
   }
 
-  function handleLoginVerify() {
+  async function handleLoginVerify() {
     setLoginOtpError(null);
-    if (!loginTargetId) return;
+    if (!loginTargetId || hydratingLogin) return;
     if (loginOtpDigits.join("").length !== 6) {
       setLoginOtpError(copy.step2.otpError);
       return;
     }
+
+    const normalizedTarget = loginTargetId.trim().toLowerCase();
+    const isDemo = DEMO_PATIENTS.some(
+      (d) => d.id.toLowerCase() === normalizedTarget
+    );
+    const localProfile = customPatients.find(
+      (p) => p.id.toLowerCase() === normalizedTarget
+    );
+
+    if (!isDemo && (!localProfile?.name || !localProfile?.ageGender)) {
+      setHydratingLogin(true);
+      try {
+        await hydratePatientProfileFromServer(loginTargetId);
+      } finally {
+        setHydratingLogin(false);
+      }
+    }
+
     router.push(buildDashboardUrl(loginTargetId, true));
   }
 
@@ -1296,26 +1355,51 @@ export function PatientPortal({ initialLanguage = "en" }: PatientPortalProps) {
                         >
                           {copy.login.identifierLabel}
                         </label>
-                        <input
-                          id="portal-login-id"
-                          type="text"
-                          value={loginIdentifier}
-                          disabled={Boolean(loginTargetId)}
-                          onChange={(e) => {
-                            setLoginIdentifier(e.target.value);
-                            if (loginError) setLoginError(null);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" && !loginTargetId) {
-                              e.preventDefault();
-                              handleLoginRequestOtp();
-                            }
-                          }}
-                          placeholder={copy.login.identifierPlaceholder}
-                          className={`${INPUT_CLASS} font-mono placeholder:font-sans disabled:bg-slate-50 disabled:text-slate-600 ${
-                            loginError ? "border-[#E5484D]" : "border-slate-300"
-                          }`}
-                        />
+                        <div className="flex flex-col sm:flex-row gap-2.5">
+                          <input
+                            id="portal-login-id"
+                            type="text"
+                            value={loginIdentifier}
+                            disabled={Boolean(loginTargetId)}
+                            onChange={(e) => {
+                              setLoginIdentifier(e.target.value);
+                              if (loginError) setLoginError(null);
+                              if (loginScannedBadgeId) {
+                                setLoginScannedBadgeId(null);
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" && !loginTargetId) {
+                                e.preventDefault();
+                                handleLoginRequestOtp();
+                              }
+                            }}
+                            placeholder={copy.login.identifierPlaceholder}
+                            className={`${INPUT_CLASS} flex-1 font-mono placeholder:font-sans disabled:bg-slate-50 disabled:text-slate-600 ${
+                              loginError ? "border-[#E5484D]" : "border-slate-300"
+                            }`}
+                          />
+                          <button
+                            type="button"
+                            disabled={Boolean(loginTargetId)}
+                            onClick={() => setLoginScannerOpen(true)}
+                            className="min-h-[48px] shrink-0 inline-flex items-center justify-center gap-2 rounded-xl border border-[#00635D]/25 bg-[#ECFDF8] px-4 text-xs sm:text-sm font-semibold text-[#00635D] hover:bg-teal-100/70 transition disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-[#00635D]"
+                          >
+                            <QrCode className="h-4 w-4 shrink-0" />
+                            <span>{copy.login.scanQrButton}</span>
+                          </button>
+                        </div>
+                        {loginScannedBadgeId && (
+                          <div className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-[#ECFDF8] px-2.5 py-1 text-xs font-semibold text-[#00635D]">
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                            <span>
+                              {copy.login.scannedPrefix}:{" "}
+                              <span className="font-mono">
+                                {loginScannedBadgeId}
+                              </span>
+                            </span>
+                          </div>
+                        )}
                         <p className={HELPER_CLASS}>
                           {copy.login.identifierHelper}
                         </p>
@@ -1362,8 +1446,9 @@ export function PatientPortal({ initialLanguage = "en" }: PatientPortalProps) {
                           <div className="space-y-3">
                             <button
                               type="button"
-                              onClick={handleLoginVerify}
-                              className="hidden md:flex w-full min-h-[48px] items-center justify-center rounded-xl bg-[#00635D] px-5 text-sm font-semibold text-white hover:bg-[#004D48] transition focus:outline-none focus:ring-2 focus:ring-[#00635D] focus:ring-offset-2"
+                              disabled={hydratingLogin}
+                              onClick={() => void handleLoginVerify()}
+                              className="hidden md:flex w-full min-h-[48px] items-center justify-center rounded-xl bg-[#00635D] px-5 text-sm font-semibold text-white hover:bg-[#004D48] disabled:opacity-60 transition focus:outline-none focus:ring-2 focus:ring-[#00635D] focus:ring-offset-2"
                             >
                               {copy.login.verifyAndOpenButton}
                             </button>
@@ -1373,6 +1458,7 @@ export function PatientPortal({ initialLanguage = "en" }: PatientPortalProps) {
                                 onClick={() => {
                                   setLoginTargetId(null);
                                   setLoginOtpError(null);
+                                  setLoginScannedBadgeId(null);
                                 }}
                                 className="text-xs font-semibold text-[#00635D] underline underline-offset-4 hover:text-[#004D48]"
                               >
@@ -1643,6 +1729,18 @@ export function PatientPortal({ initialLanguage = "en" }: PatientPortalProps) {
             </div>
           </div>
         </div>
+      )}
+      {loginScannerOpen && mode === "login" && (
+        <PatientQrScannerModal
+          onClose={() => setLoginScannerOpen(false)}
+          onDetected={(scannedId) => {
+            setLoginIdentifier(scannedId);
+            setLoginError(null);
+            setLoginScannedBadgeId(scannedId);
+            setLoginScannerOpen(false);
+          }}
+          copy={DOCTOR_PORTAL_COPY[language].step2}
+        />
       )}
     </div>
   );
