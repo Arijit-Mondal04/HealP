@@ -12,11 +12,14 @@ import {
   FlaskConical,
   Pill,
   RefreshCw,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Square,
   Stethoscope,
   Trash2,
+  Volume2,
 } from "lucide-react";
 import {
   DashboardHeader,
@@ -59,8 +62,10 @@ import {
   mergeUniqueAllergies,
   mergeUniqueClinicalItems,
   parseClinicalFieldItems,
+  parseLabDuplicateMetadata,
   ROLE_UI_COPY,
   type MemoryRecordItem,
+  type ParsedLabDuplicateInfo,
 } from "@/lib/dashboard-role-ui";
 
 interface DoctorBriefingCard {
@@ -84,6 +89,13 @@ interface ClashCheckResult {
     priorHospitalAndDate: string;
   };
   safeSummary: string;
+}
+
+interface AskMemoryResponse {
+  query: string;
+  answer: string;
+  sourceKind: "doctor" | "patient" | "emergency" | null;
+  doctorName?: string;
 }
 
 interface ApiErrorPayload {
@@ -362,6 +374,14 @@ export function HealPDashboard({
   const [checkingClash, setCheckingClash] = useState(false);
   const [clashResult, setClashResult] = useState<ClashCheckResult | null>(null);
 
+  const [askMemoryQuery, setAskMemoryQuery] = useState("");
+  const [askingMemory, setAskingMemory] = useState(false);
+  const [askMemoryResult, setAskMemoryResult] =
+    useState<AskMemoryResponse | null>(null);
+
+  // Patient care plan TTS state
+  const [isSpeakingCarePlan, setIsSpeakingCarePlan] = useState(false);
+
   // Patient & Doctor memory timeline state
   const [loadingMemory, setLoadingMemory] = useState(false);
   const [completeHistory, setCompleteHistory] = useState<string | null>(null);
@@ -387,7 +407,19 @@ export function HealPDashboard({
     setOptimisticMedicines([]);
     setOptimisticCorrectionNotes([]);
     setOptimisticSnapshot(null);
+    setAskMemoryQuery("");
+    setAskMemoryResult(null);
   }
+
+  const speechSupported = isClient && "speechSynthesis" in window;
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, [language, patientId, role, activeTab]);
 
   // Patient-only medicine correction & Forget Me state
   const [correctionMemoryId, setCorrectionMemoryId] = useState("");
@@ -724,6 +756,74 @@ export function HealPDashboard({
     );
   }
 
+  async function runAskMemoryQuery(queryText: string) {
+    const trimmed = queryText.trim();
+    if (!trimmed) return;
+
+    clearAlerts();
+    setAskMemoryQuery(trimmed);
+    setAskingMemory(true);
+    try {
+      const res = await fetch("/api/ask-memory", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          patientId: activePatient.id,
+          query: trimmed,
+          language,
+        }),
+      });
+
+      if (!res.ok) {
+        setErrorBanner(
+          await extractApiError(res, "Failed to query patient memory.")
+        );
+        return;
+      }
+
+      const data = (await res.json()) as AskMemoryResponse;
+      setAskMemoryResult(data);
+    } catch (err) {
+      setErrorBanner({
+        error:
+          err instanceof Error
+            ? err.message
+            : "Network error querying patient memory.",
+      });
+    } finally {
+      setAskingMemory(false);
+    }
+  }
+
+  function stopCarePlanSpeech() {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setIsSpeakingCarePlan(false);
+  }
+
+  function formatDuplicateLabBadge(info: ParsedLabDuplicateInfo): string {
+    if (language === "bn") {
+      const whenBn =
+        info.daysAgo === 0
+          ? ui.doctor.doneToday
+          : `${info.daysAgo} ${ui.doctor.doneDaysAgoSuffix}`;
+      const clinicBn = info.clinicName ? ` (${info.clinicName})` : "";
+      return `${whenBn}${clinicBn} — ${ui.doctor.skipRepeatTest}`;
+    }
+
+    const whenEn =
+      info.daysAgo === 0
+        ? ui.doctor.doneToday
+        : info.daysAgo === 1
+          ? ui.doctor.doneOneDayAgo
+          : `${ui.doctor.doneDaysAgoPrefix} ${info.daysAgo} ${ui.doctor.doneDaysAgoSuffix}`;
+    const clinicEn = info.clinicName
+      ? ` ${ui.doctor.atClinicPrefix} ${info.clinicName}`
+      : "";
+    return `${whenEn}${clinicEn} — ${ui.doctor.skipRepeatTest}`;
+  }
+
   async function handleCheckClash(e: React.FormEvent) {
     e.preventDefault();
     if (!itemToCheck.trim()) return;
@@ -915,6 +1015,74 @@ export function HealPDashboard({
     [memoryRecords, language]
   );
 
+  function buildCarePlanSpeechText(): string {
+    const parts: string[] = [];
+    if (healthStory.narrativeParagraph) {
+      parts.push(healthStory.narrativeParagraph);
+    } else {
+      if (healthStory.diagnosis) {
+        parts.push(`${ui.patient.storyDiagnosisLabel}: ${healthStory.diagnosis}.`);
+      }
+      if (healthStory.medicines.length > 0) {
+        parts.push(
+          `${ui.patient.storyMedicinesLabel}: ${healthStory.medicines.join(", ")}.`
+        );
+      }
+      if (healthStory.labResults) {
+        parts.push(`${ui.patient.storyLabsLabel}: ${healthStory.labResults}.`);
+      }
+      if (healthStory.allergies.length > 0) {
+        parts.push(
+          `${ui.patient.storyAllergiesLabel}: ${healthStory.allergies.join(", ")}.`
+        );
+      }
+    }
+
+    if (
+      healthStory.advice &&
+      (!healthStory.narrativeParagraph ||
+        !healthStory.narrativeParagraph.includes(healthStory.advice))
+    ) {
+      parts.push(`${ui.patient.storyAdviceLabel}: ${healthStory.advice}`);
+    }
+
+    return parts.join(" ").trim();
+  }
+
+  function handleToggleCarePlanSpeech() {
+    if (!speechSupported) return;
+    if (isSpeakingCarePlan) {
+      stopCarePlanSpeech();
+      return;
+    }
+
+    const speechText = buildCarePlanSpeechText();
+    if (!speechText) return;
+
+    window.speechSynthesis.cancel();
+
+    const utterance = new SpeechSynthesisUtterance(speechText);
+    const targetLang = language === "bn" ? "bn-IN" : "en-IN";
+    utterance.lang = targetLang;
+    utterance.rate = 0.96;
+
+    const voices = window.speechSynthesis.getVoices();
+    const matchedVoice =
+      voices.find((v) => v.lang.toLowerCase() === targetLang.toLowerCase()) ??
+      voices.find((v) =>
+        v.lang.toLowerCase().startsWith(language === "bn" ? "bn" : "en")
+      );
+    if (matchedVoice) {
+      utterance.voice = matchedVoice;
+    }
+
+    utterance.onend = () => setIsSpeakingCarePlan(false);
+    utterance.onerror = () => setIsSpeakingCarePlan(false);
+
+    setIsSpeakingCarePlan(true);
+    window.speechSynthesis.speak(utterance);
+  }
+
   function renderHealthStoryCard() {
     if (!healthStory.hasContent) {
       return null;
@@ -926,11 +1094,35 @@ export function HealPDashboard({
           <h3 className="text-base font-bold text-[#0F172A]">
             {ui.patient.summaryHeading}
           </h3>
-          {healthStory.visitDate && (
-            <span className="rounded-full border border-teal-200 bg-[#ECFDF8] px-3 py-0.5 text-[11px] font-semibold text-[#00635D]">
-              {ui.patient.storyVisitDatePrefix}: {healthStory.visitDate}
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {healthStory.visitDate && (
+              <span className="rounded-full border border-teal-200 bg-[#ECFDF8] px-3 py-0.5 text-[11px] font-semibold text-[#00635D]">
+                {ui.patient.storyVisitDatePrefix}: {healthStory.visitDate}
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={!speechSupported}
+              onClick={handleToggleCarePlanSpeech}
+              title={!speechSupported ? ui.patient.speechUnsupported : undefined}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition disabled:opacity-45 disabled:cursor-not-allowed ${
+                isSpeakingCarePlan
+                  ? "border-[#E5484D]/40 bg-red-50 text-[#E5484D] hover:bg-red-100/70"
+                  : "border-[#00635D]/25 bg-[#ECFDF8] text-[#00635D] hover:bg-teal-100/70"
+              }`}
+            >
+              {isSpeakingCarePlan ? (
+                <Square className="h-3 w-3 fill-current shrink-0" />
+              ) : (
+                <Volume2 className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span>
+                {isSpeakingCarePlan
+                  ? ui.patient.stopListening
+                  : ui.patient.listenCarePlan}
+              </span>
+            </button>
+          </div>
         </div>
 
         {/* Calm Natural-Language Narrative Banner */}
@@ -1249,7 +1441,10 @@ export function HealPDashboard({
       {/* 3-Tier Frosted-Glass Navigation */}
       <DashboardHeader
         language={language}
-        onLanguageChange={setLanguage}
+        onLanguageChange={(nextLang) => {
+          stopCarePlanSpeech();
+          setLanguage(nextLang);
+        }}
         role={role}
         isEmergencyMode={isEmergencyMode}
         doctorSession={doctorSession}
@@ -1272,6 +1467,7 @@ export function HealPDashboard({
         activeTab={activeTab}
         onSelectTab={(tab) => {
           clearAlerts();
+          stopCarePlanSpeech();
           setActiveTab(tab);
           if (tab === "timeline" || tab === "history") {
             void loadPatientMemory(activePatient.id);
@@ -1875,6 +2071,75 @@ export function HealPDashboard({
                         </div>
                       </form>
 
+                      {/* Ask Patient Memory Quick-Query Bar */}
+                      <div className="rounded-xl border border-slate-200 bg-[#F8FAFB] p-3.5 sm:p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold uppercase tracking-wider text-[#00635D] flex items-center gap-1.5">
+                            <Search className="h-3.5 w-3.5 shrink-0" />
+                            <span>{ui.doctor.askMemoryTitle}</span>
+                          </span>
+                        </div>
+
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void runAskMemoryQuery(askMemoryQuery);
+                          }}
+                          className="flex flex-col sm:flex-row gap-2.5"
+                        >
+                          <input
+                            type="text"
+                            value={askMemoryQuery}
+                            onChange={(e) => setAskMemoryQuery(e.target.value)}
+                            placeholder={ui.doctor.askMemoryPlaceholder}
+                            className={`${INPUT_CLASS} flex-1`}
+                          />
+                          <button
+                            type="submit"
+                            disabled={askingMemory || !askMemoryQuery.trim()}
+                            className="min-h-[44px] rounded-xl bg-[#00635D] px-5 text-xs sm:text-sm font-semibold text-white hover:bg-[#004D48] disabled:opacity-50 whitespace-nowrap"
+                          >
+                            {askingMemory
+                              ? ui.doctor.askMemorySearching
+                              : ui.doctor.askMemoryButton}
+                          </button>
+                        </form>
+
+                        <div className="flex flex-wrap gap-2">
+                          {ui.doctor.askMemoryPrompts.map((promptChip) => (
+                            <button
+                              key={promptChip}
+                              type="button"
+                              disabled={askingMemory}
+                              onClick={() => void runAskMemoryQuery(promptChip)}
+                              className="inline-flex items-center rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-[#0F172A] hover:border-[#00635D]/40 hover:bg-[#ECFDF8] hover:text-[#00635D] transition disabled:opacity-50"
+                            >
+                              {promptChip}
+                            </button>
+                          ))}
+                        </div>
+
+                        {askMemoryResult && (
+                          <div className="rounded-xl border border-teal-200 bg-white p-3.5 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#00635D]">
+                                {ui.doctor.askMemoryAnswerLabel}
+                              </span>
+                              {renderSourceBadge(
+                                {
+                                  sourceKind: askMemoryResult.sourceKind,
+                                  doctorName: askMemoryResult.doctorName,
+                                },
+                                roleCopy
+                              )}
+                            </div>
+                            <p className="text-sm font-medium text-[#0F172A] leading-relaxed">
+                              {askMemoryResult.answer}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+
                       {generatingBriefing && !briefingCard && (
                         <div className="rounded-xl border border-slate-200 bg-[#F8FAFB] p-6 text-center text-sm font-medium text-[#475569]">
                           {ui.doctor.generatingBriefing}
@@ -1940,11 +2205,24 @@ export function HealPDashboard({
                               </h3>
                               {briefingCard &&
                               briefingCard.recentLabTests.length > 0 ? (
-                                <ul className="list-disc pl-5 space-y-1 text-sm font-medium text-[#0F172A]">
+                                <ul className="list-disc pl-5 space-y-2 text-sm font-medium text-[#0F172A]">
                                   {briefingCard.recentLabTests.map(
-                                    (item, idx) => (
-                                      <li key={idx}>{item}</li>
-                                    )
+                                    (item, idx) => {
+                                      const labMeta = parseLabDuplicateMetadata(
+                                        item,
+                                        memoryRecords
+                                      );
+                                      return (
+                                        <li key={idx} className="space-y-1">
+                                          <div>{item}</div>
+                                          {labMeta && (
+                                            <span className="inline-flex items-center rounded-full bg-[#ECFDF8] border border-[#00635D]/25 px-2.5 py-0.5 text-[11px] font-semibold text-[#00635D]">
+                                              {formatDuplicateLabBadge(labMeta)}
+                                            </span>
+                                          )}
+                                        </li>
+                                      );
+                                    }
                                   )}
                                 </ul>
                               ) : (

@@ -20,6 +20,7 @@ import { HowItWorksOrbit } from "@/components/HowItWorksOrbit";
 import { ContinuityStringLine } from "@/components/ContinuityStringLine";
 import { ScrollTagsSection } from "@/components/ScrollTagsSection";
 import { SecurityCarousel3D } from "@/components/SecurityCarousel3D";
+import { HealPLogoMark } from "@/components/HealPLogoMark";
 import { TRANSLATIONS, type Language } from "@/lib/i18n";
 
 const LIGHT_CARD =
@@ -490,9 +491,7 @@ export function LandingPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
             <div className="space-y-3">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#00635D] text-white font-extrabold text-xs">
-                  H+
-                </div>
+                <HealPLogoMark className="h-8 w-8 shrink-0 shadow-xs" />
                 <span className="text-base font-extrabold text-[#0F172A]">
                   HealP · Health Pillar
                 </span>

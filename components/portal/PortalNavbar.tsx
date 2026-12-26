@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import type { Language } from "@/lib/i18n";
+import { HealPLogoMark } from "@/components/HealPLogoMark";
 
 interface PortalNavbarProps {
   language: Language;
@@ -43,9 +44,7 @@ export function PortalNavbar({
             href="/"
             className="flex items-center gap-2 shrink-0 min-h-[40px] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#00635D]"
           >
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#00635D] text-white font-bold text-xs shadow-xs">
-              H+
-            </span>
+            <HealPLogoMark className="h-8 w-8 shrink-0 shadow-xs" />
             <span className="text-base font-bold tracking-tight text-[#0F172A] whitespace-nowrap">
               HealP
             </span>

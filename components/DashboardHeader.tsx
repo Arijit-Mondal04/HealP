@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import type { Language } from "@/lib/i18n";
 import type { DashboardRole, DoctorSession } from "@/lib/doctor-session";
+import { HealPLogoMark } from "@/components/HealPLogoMark";
 
 export type PatientTab = "timeline" | "upload" | "id_privacy";
 export type DoctorTab = "briefing" | "log_visit" | "history";
@@ -347,9 +348,7 @@ export function DashboardHeader({
               href={patientsHref}
               className="flex items-center gap-2 shrink-0 focus:outline-none focus:ring-2 focus:ring-[#00635D] rounded-lg"
             >
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#00635D] text-white font-bold text-xs shadow-xs">
-                H+
-              </span>
+              <HealPLogoMark className="h-8 w-8 shrink-0 shadow-xs" />
               <span className="text-base font-bold tracking-tight text-[#0F172A] whitespace-nowrap">
                 HealP
               </span>
@@ -576,7 +575,7 @@ export function DashboardHeader({
       {/* TIER 2 & TIER 3 Container */}
       <div className="relative z-20 mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8">
         {/* TIER 2 — Desktop Patient Context Bar */}
-        <div className="hidden md:flex items-center justify-between gap-4 h-14 mt-4 bg-white/65 backdrop-blur-md border border-slate-900/10 rounded-2xl px-4 shadow-xs">
+        <div className="relative z-30 overflow-visible hidden md:flex items-center justify-between gap-4 h-14 mt-4 bg-white/65 backdrop-blur-md border border-slate-900/10 rounded-2xl px-4 shadow-xs">
           {/* Left: Initials Avatar + Name + HealP ID + Copy */}
           <div className="flex items-center gap-3 min-w-0">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#ECFDF8] border border-teal-200 text-xs font-bold text-[#00635D]">
@@ -648,7 +647,7 @@ export function DashboardHeader({
               <div
                 id="consent-chip-tooltip"
                 role="tooltip"
-                className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 absolute left-1/2 -translate-x-1/2 top-9 z-40 w-72 rounded-xl bg-[#0F172A] p-3 text-xs font-medium text-white shadow-lg leading-relaxed"
+                className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 absolute left-1/2 -translate-x-1/2 top-9 z-50 w-72 rounded-xl bg-[#0F172A] p-3 text-xs font-medium text-white shadow-lg leading-relaxed"
               >
                 {consentFullText}
               </div>
@@ -698,7 +697,7 @@ export function DashboardHeader({
         {!isEmergencyMode && (
           <nav
             aria-label="Clinical Workflow Steps"
-            className="hidden md:grid grid-cols-3 gap-1 mt-4 mb-6 bg-white/55 backdrop-blur-md border border-slate-900/10 rounded-xl p-1 shadow-xs"
+            className="relative z-10 hidden md:grid grid-cols-3 gap-1 mt-4 mb-6 bg-white/55 backdrop-blur-md border border-slate-900/10 rounded-xl p-1 shadow-xs"
           >
             {stepItems.map((item) => {
               const isActive = activeTab === item.id;
@@ -769,9 +768,7 @@ export function DashboardHeader({
             <div className="space-y-6">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#00635D] text-white font-bold text-xs">
-                    H+
-                  </span>
+                  <HealPLogoMark className="h-8 w-8 shrink-0 shadow-xs" />
                   <span className="text-base font-bold text-[#0F172A]">
                     HealP
                   </span>

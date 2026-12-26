@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Check, Copy } from "lucide-react";
 import QRCode from "react-qr-code";
+import { HealPLogoMark } from "@/components/HealPLogoMark";
 
 interface PhysicalHealPCardProps {
   patientName: string;
@@ -38,19 +39,37 @@ export function downloadHealPCardPng({
   ctx.roundRect(0, 0, width, height, 36);
   ctx.fill();
 
-  // Top-left logo square
+  // Top-left logo square (matching app/icon.svg)
+  const logoSize = 52;
+  const logoScale = logoSize / 64;
+  ctx.save();
+  ctx.translate(48, 48);
+  ctx.scale(logoScale, logoScale);
+  ctx.fillStyle = "#00635D";
+  ctx.beginPath();
+  ctx.roundRect(0, 0, 64, 64, 16);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
   ctx.fillStyle = "#FFFFFF";
   ctx.beginPath();
-  ctx.roundRect(48, 48, 52, 52, 14);
+  ctx.roundRect(13, 16, 7, 32, 2);
+  ctx.roundRect(30, 16, 7, 32, 2);
+  ctx.roundRect(13, 29, 24, 6.5, 1.5);
   ctx.fill();
 
-  ctx.fillStyle = "#00635D";
-  ctx.font = "bold 24px sans-serif";
-  ctx.textBaseline = "middle";
-  ctx.fillText("H+", 58, 75);
+  ctx.fillStyle = "#5EEAD4";
+  ctx.beginPath();
+  ctx.roundRect(44, 19, 4.5, 14, 1.5);
+  ctx.roundRect(39.25, 23.75, 14, 4.5, 1.5);
+  ctx.fill();
+  ctx.restore();
 
   ctx.fillStyle = "#FFFFFF";
   ctx.font = "bold 26px sans-serif";
+  ctx.textBaseline = "middle";
   ctx.fillText("HealP", 116, 75);
 
   // Top-right PORTABLE HEALTH ID pill
@@ -169,9 +188,7 @@ export function PhysicalHealPCard({
       {/* Top row */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-white text-[#00635D] font-extrabold text-sm">
-            H+
-          </div>
+          <HealPLogoMark className="h-8 w-8 shrink-0 rounded-lg ring-1 ring-white/30 shadow-xs" />
           <span className="text-lg font-bold tracking-tight">HealP</span>
         </div>
 

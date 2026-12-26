@@ -1159,10 +1159,115 @@ function escapeRegexLiteral(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+const NON_DRUG_FUZZY_STOPWORDS = new Set([
+  "morning",
+  "afternoon",
+  "evening",
+  "night",
+  "before",
+  "after",
+  "empty",
+  "stomach",
+  "water",
+  "bedtime",
+  "tablet",
+  "tablets",
+  "capsule",
+  "capsules",
+  "syrup",
+  "drops",
+  "cream",
+  "ointment",
+  "injection",
+  "daily",
+  "twice",
+  "thrice",
+  "weeks",
+  "months",
+  "medicine",
+  "medicines",
+  "follow",
+  "advice",
+  "severe",
+  "allergy",
+  "patient",
+]);
+
+/**
+ * Computes classic Levenshtein edit distance between two lowercase strings.
+ */
+function levenshteinDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  if (a === b) return 0;
+
+  let prev = new Array<number>(n + 1);
+  let curr = new Array<number>(n + 1);
+  for (let j = 0; j <= n; j += 1) {
+    prev[j] = j;
+  }
+
+  for (let i = 1; i <= m; i += 1) {
+    curr[0] = i;
+    const chA = a.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j += 1) {
+      const cost = chA === b.charCodeAt(j - 1) ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    const swap = prev;
+    prev = curr;
+    curr = swap;
+  }
+
+  return prev[n];
+}
+
 function findMatchedDrugLabel(input: string, keyword: string): string | null {
   const re = new RegExp(`\\b${escapeRegexLiteral(keyword)}\\b`, "i");
-  const match = input.match(re);
-  return match?.[0] ?? null;
+  const exactMatch = input.match(re);
+  if (exactMatch?.[0]) {
+    return exactMatch[0];
+  }
+
+  // Lightweight Levenshtein fuzzy match (<= 2) for misspelled drug names
+  const keywordNormalized = keyword.toLowerCase().replace(/[^a-z]/g, "");
+  if (keywordNormalized.length < 5) {
+    return null;
+  }
+
+  const candidateMatches = input.match(/[A-Za-z][A-Za-z-]{3,}[A-Za-z]/g) ?? [];
+  for (const rawCandidate of candidateMatches) {
+    const candidateNormalized = rawCandidate
+      .toLowerCase()
+      .replace(/[^a-z]/g, "");
+    if (
+      candidateNormalized.length < 5 ||
+      NON_DRUG_FUZZY_STOPWORDS.has(candidateNormalized)
+    ) {
+      continue;
+    }
+
+    const maxDistance =
+      Math.min(candidateNormalized.length, keywordNormalized.length) >= 6
+        ? 2
+        : 1;
+    if (
+      Math.abs(candidateNormalized.length - keywordNormalized.length) >
+      maxDistance
+    ) {
+      continue;
+    }
+
+    if (
+      levenshteinDistance(candidateNormalized, keywordNormalized) <= maxDistance
+    ) {
+      return rawCandidate;
+    }
+  }
+
+  return null;
 }
 
 /**
@@ -1238,6 +1343,217 @@ export function detectLiveAllergyClashes(
   }
 
   return matches;
+}
+
+export interface ParsedLabDuplicateInfo {
+  daysAgo: number;
+  clinicName: string | null;
+  isoDate: string;
+}
+
+const MONTH_NAME_MAP: Record<string, number> = {
+  jan: 1,
+  january: 1,
+  feb: 2,
+  february: 2,
+  mar: 3,
+  march: 3,
+  apr: 4,
+  april: 4,
+  may: 5,
+  jun: 6,
+  june: 6,
+  jul: 7,
+  july: 7,
+  aug: 8,
+  august: 8,
+  sep: 9,
+  sept: 9,
+  september: 9,
+  oct: 10,
+  october: 10,
+  nov: 11,
+  november: 11,
+  dec: 12,
+  december: 12,
+};
+
+function padTwoDigits(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+function extractFlexibleIsoDate(text: string): string | null {
+  const direct = extractClinicalDateFromText(text);
+  if (direct) return direct;
+
+  const cleaned = cleanClinicalText(text);
+
+  // Month DD, YYYY (e.g., Dec 16, 2026)
+  const mdyMatch = cleaned.match(
+    /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(\d{1,2}),?\s+(\d{4})\b/i
+  );
+  if (mdyMatch) {
+    const monthNum = MONTH_NAME_MAP[mdyMatch[1].toLowerCase()];
+    const day = Number(mdyMatch[2]);
+    const year = Number(mdyMatch[3]);
+    if (monthNum && day >= 1 && day <= 31) {
+      return `${year}-${padTwoDigits(monthNum)}-${padTwoDigits(day)}`;
+    }
+  }
+
+  // DD Month YYYY (e.g., 16 Dec 2026)
+  const dmyWordMatch = cleaned.match(
+    /\b(\d{1,2})\s+(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?),?\s+(\d{4})\b/i
+  );
+  if (dmyWordMatch) {
+    const day = Number(dmyWordMatch[1]);
+    const monthNum = MONTH_NAME_MAP[dmyWordMatch[2].toLowerCase()];
+    const year = Number(dmyWordMatch[3]);
+    if (monthNum && day >= 1 && day <= 31) {
+      return `${year}-${padTwoDigits(monthNum)}-${padTwoDigits(day)}`;
+    }
+  }
+
+  // DD-MM-YYYY or DD/MM/YYYY
+  const dmyNumMatch = cleaned.match(/\b(\d{2})[-/](\d{2})[-/](\d{4})\b/);
+  if (dmyNumMatch) {
+    const day = Number(dmyNumMatch[1]);
+    const month = Number(dmyNumMatch[2]);
+    const year = Number(dmyNumMatch[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${year}-${padTwoDigits(month)}-${padTwoDigits(day)}`;
+    }
+  }
+
+  return null;
+}
+
+function extractFlexibleClinicName(text: string): string | null {
+  const existing = extractHospitalFromText(text);
+  if (existing) return existing;
+
+  const cleaned = cleanClinicalText(text);
+  const parenClinicDateMatch = cleaned.match(
+    /\(([A-Z][A-Za-z0-9.&'\s-]+?),\s*(?:\d{4}-\d{2}-\d{2}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{2}[-/]\d{2}[-/]\d{4})\)/
+  );
+  if (parenClinicDateMatch?.[1]) {
+    return parenClinicDateMatch[1].trim();
+  }
+
+  const dashClinicDateMatch = cleaned.match(
+    /(?:—|–|-\s+)\s*([A-Z][A-Za-z0-9.&'\s-]+?),\s*(?:\d{4}-\d{2}-\d{2}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{2}[-/]\d{2}[-/]\d{4})/
+  );
+  if (dashClinicDateMatch?.[1]) {
+    return dashClinicDateMatch[1].trim();
+  }
+
+  const atInstitutionMatch = cleaned.match(
+    /\bat\s+([A-Z][A-Za-z0-9.&'\s-]+?(?:Hospital|Medical\s+College|Clinic|OPD|Centre|Center|Lab|Diagnostics|Polyclinic))\b/
+  );
+  if (atInstitutionMatch?.[1]) {
+    return atInstitutionMatch[1].trim();
+  }
+
+  return null;
+}
+
+function computeDaysAgoFromIso(isoDate: string): number | null {
+  const match = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const testDate = new Date(year, month - 1, day);
+  if (Number.isNaN(testDate.getTime())) return null;
+
+  const now = new Date();
+  const todayLocal = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const diffDays = Math.round(
+    (todayLocal.getTime() - testDate.getTime()) / (1000 * 60 * 60 * 24)
+  );
+  return diffDays >= 0 ? diffDays : null;
+}
+
+/**
+ * Extracts lab completion date, clinic/hospital name, and elapsed days from a
+ * briefing lab string, falling back to matching stored memory records if needed.
+ */
+export function parseLabDuplicateMetadata(
+  labText: string,
+  memoryRecords: MemoryRecordItem[] = []
+): ParsedLabDuplicateInfo | null {
+  const trimmed = labText.trim();
+  if (!trimmed || PLACEHOLDER_ITEM_RE.test(trimmed)) return null;
+
+  let isoDate = extractFlexibleIsoDate(trimmed);
+  let clinicName = extractFlexibleClinicName(trimmed);
+
+  if ((!isoDate || !clinicName) && memoryRecords.length > 0) {
+    const labKeywords = trimmed
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(
+        (tok) =>
+          tok.length >= 3 &&
+          ![
+            "test",
+            "tests",
+            "blood",
+            "done",
+            "hospital",
+            "clinic",
+            "medical",
+            "college",
+            "normal",
+            "report",
+            "recent",
+          ].includes(tok)
+      );
+
+    let bestRecord: MemoryRecordItem | null = null;
+    let bestScore = 0;
+
+    for (const rec of memoryRecords) {
+      const lower = rec.text.toLowerCase();
+      let score = 0;
+      for (const tok of labKeywords) {
+        if (lower.includes(tok)) score += 2;
+      }
+      if (/lab\s*tests?(?:\s+done)?/i.test(rec.text)) score += 1;
+      if (score > bestScore) {
+        bestScore = score;
+        bestRecord = rec;
+      }
+    }
+
+    if (bestRecord && bestScore >= 2) {
+      if (!isoDate) {
+        const recFallbackDate =
+          (bestRecord.said_at ? String(bestRecord.said_at).slice(0, 10) : null) ||
+          (bestRecord.learned_at
+            ? String(bestRecord.learned_at).slice(0, 10)
+            : null);
+        isoDate =
+          extractFlexibleIsoDate(bestRecord.text) ||
+          (recFallbackDate && /^\d{4}-\d{2}-\d{2}$/.test(recFallbackDate)
+            ? recFallbackDate
+            : null);
+      }
+      if (!clinicName) {
+        clinicName = extractFlexibleClinicName(bestRecord.text);
+      }
+    }
+  }
+
+  if (!isoDate) return null;
+  const daysAgo = computeDaysAgoFromIso(isoDate);
+  if (daysAgo === null) return null;
+
+  return {
+    daysAgo,
+    clinicName,
+    isoDate,
+  };
 }
 
 export interface GroupedVisitRecord {
@@ -1462,12 +1778,27 @@ export const ROLE_UI_COPY: Record<
       eraseTitle: string;
       eraseSubtitle: string;
       eraseButton: string;
+      listenCarePlan: string;
+      stopListening: string;
+      speechUnsupported: string;
     };
     doctor: {
       briefingTitle: string;
       briefingSubtitle: string;
       generatingBriefing: string;
       refreshBriefing: string;
+      askMemoryTitle: string;
+      askMemoryPlaceholder: string;
+      askMemoryButton: string;
+      askMemorySearching: string;
+      askMemoryAnswerLabel: string;
+      askMemoryPrompts: string[];
+      doneToday: string;
+      doneOneDayAgo: string;
+      doneDaysAgoPrefix: string;
+      doneDaysAgoSuffix: string;
+      atClinicPrefix: string;
+      skipRepeatTest: string;
       clinicFieldLabel: string;
       reasonFieldLabel: string;
       reasonPlaceholder: string;
@@ -1590,6 +1921,9 @@ export const ROLE_UI_COPY: Record<
       eraseSubtitle:
         "Permanently deletes your entire timeline, saved slips, allergies, and profile from HealP.",
       eraseButton: "Erase my medical memory",
+      listenCarePlan: "Listen",
+      stopListening: "Stop",
+      speechUnsupported: "Voice playback is not supported in this browser.",
     },
     doctor: {
       briefingTitle: "30-Second Clinical Briefing",
@@ -1597,6 +1931,23 @@ export const ROLE_UI_COPY: Record<
         "Immediate longitudinal snapshot before prescribing or ordering new lab panels.",
       generatingBriefing: "Preparing 30-second briefing...",
       refreshBriefing: "Update Briefing",
+      askMemoryTitle: "Ask Patient Memory",
+      askMemoryPlaceholder:
+        "Ask about allergies, past CBC labs, diabetes meds, or prior visits...",
+      askMemoryButton: "Ask",
+      askMemorySearching: "Searching memory...",
+      askMemoryAnswerLabel: "Memory Answer",
+      askMemoryPrompts: [
+        "Any drug allergies?",
+        "Last CBC lab values?",
+        "Past diabetes meds?",
+      ],
+      doneToday: "Done today",
+      doneOneDayAgo: "Done 1 day ago",
+      doneDaysAgoPrefix: "Done",
+      doneDaysAgoSuffix: "days ago",
+      atClinicPrefix: "at",
+      skipRepeatTest: "Skip repeat test",
       clinicFieldLabel: "Current Clinic / Hospital",
       reasonFieldLabel: "Reason for Today's Visit",
       reasonPlaceholder: "e.g., High fever and sore throat",
@@ -1725,6 +2076,9 @@ export const ROLE_UI_COPY: Record<
       eraseSubtitle:
         "আপনার সম্পূর্ণ ইতিহাস, আপলোড করা স্লিপ, অ্যালার্জি ও প্রোফাইল HealP থেকে স্থায়ীভাবে মুছে ফেলবে।",
       eraseButton: "আমার সম্পূর্ণ রেকর্ড মুছুন",
+      listenCarePlan: "শুনুন",
+      stopListening: "থামান",
+      speechUnsupported: "এই ব্রাউজারে ভয়েস শোনা সমর্থিত নয়।",
     },
     doctor: {
       briefingTitle: "৩০-সেকেন্ড ক্লিনিক্যাল ব্রিফিং",
@@ -1732,6 +2086,23 @@ export const ROLE_UI_COPY: Record<
         "ওষুধ লেখা বা নতুন টেস্ট দেওয়ার আগে রোগীর তাৎক্ষণিক সারাংশ।",
       generatingBriefing: "৩০-সেকেন্ডের ব্রিফিং তৈরি হচ্ছে...",
       refreshBriefing: "ব্রিফিং আপডেট করুন",
+      askMemoryTitle: "রোগীর রেকর্ড জিজ্ঞাসা করুন",
+      askMemoryPlaceholder:
+        "অ্যালার্জি, পূর্বের CBC রিপোর্ট বা ডায়াবেটিসের ওষুধ সম্পর্কে লিখুন...",
+      askMemoryButton: "জিজ্ঞাসা করুন",
+      askMemorySearching: "রেকর্ড খোঁজা হচ্ছে...",
+      askMemoryAnswerLabel: "মেমোরি থেকে উত্তর",
+      askMemoryPrompts: [
+        "কোনো ওষুধের অ্যালার্জি আছে?",
+        "শেষ CBC রিপোর্টের মান কী?",
+        "আগের ডায়াবেটিসের ওষুধ কী ছিল?",
+      ],
+      doneToday: "আজ সম্পন্ন",
+      doneOneDayAgo: "১ দিন আগে সম্পন্ন",
+      doneDaysAgoPrefix: "",
+      doneDaysAgoSuffix: "দিন আগে সম্পন্ন",
+      atClinicPrefix: "",
+      skipRepeatTest: "পুনরাবৃত্তি এড়িয়ে চলুন",
       clinicFieldLabel: "বর্তমান ক্লিনিক / হাসপাতাল",
       reasonFieldLabel: "আজকের ভিজিটের কারণ",
       reasonPlaceholder: "যেমন: তীব্র জ্বর ও গলা ব্যথা",
