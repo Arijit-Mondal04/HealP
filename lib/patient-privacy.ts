@@ -183,11 +183,24 @@ export function clearPatientPrivacyForPatient(patientId: string) {
   }
 }
 
-export function maskDoctorTagInMemoryText(text: string): string {
-  return text.replace(
+/**
+ * Masks personal doctor names (e.g., "Dr. Arindam Sen", "Dr Arindam", and
+ * "[Doctor-verified · Dr. ...]") so new clinicians see a generic verified badge.
+ */
+export function maskDoctorNames(text: string): string {
+  if (!text) return text;
+  const withoutTags = text.replace(
     /\[Doctor-verified(?:\s*·\s*[^\]]+)?\]/gi,
     "[Verified Clinician (Prior Hospital)]"
   );
+  return withoutTags.replace(
+    /\bdr\.?\s+[a-z][a-z.'-]*(?:\s+(?!(?:at|in|on|from|by|for|to|of|with|who|and|or|the|is|was|has|had|prescribed|noted|advised|ordered|reviewed|logged|verified|confirmed|said|added|recorded|reported|suggested|diagnosed|recommended)\b)[a-z][a-z.'-]*){0,2}/gi,
+    "Verified Clinician"
+  );
+}
+
+export function maskDoctorTagInMemoryText(text: string): string {
+  return maskDoctorNames(text);
 }
 
 export function isBreakGlassAuditRecord(text: string): boolean {

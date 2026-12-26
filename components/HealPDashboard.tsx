@@ -65,6 +65,7 @@ import {
   getPatientPrivacySnapshot,
   isBreakGlassAuditRecord,
   isVisitGroupHidden,
+  maskDoctorNames,
   parsePatientPrivacySettings,
   setMaskDoctorNamesForPatient,
   subscribePatientPrivacy,
@@ -340,6 +341,10 @@ export function HealPDashboard({
 
   const maskDoctorNamesForView =
     role === "doctor" && privacySettings.maskDoctorNames;
+
+  function forDoctorDisplay(text: string): string {
+    return maskDoctorNamesForView ? maskDoctorNames(text) : text;
+  }
 
   const customPatients = useMemo<CustomPatient[]>(
     () => parseCustomPatients(rawCustomPatients),
@@ -1266,7 +1271,7 @@ export function HealPDashboard({
         {healthStory.narrativeParagraph && (
           <div className="rounded-xl border border-teal-200/80 bg-[#ECFDF8]/75 p-4">
             <p className="text-sm leading-relaxed text-[#0F172A]">
-              {healthStory.narrativeParagraph}
+              {forDoctorDisplay(healthStory.narrativeParagraph)}
             </p>
           </div>
         )}
@@ -1284,7 +1289,9 @@ export function HealPDashboard({
               </span>
             </div>
             <p className="text-sm font-semibold text-[#0F172A] leading-relaxed">
-              {healthStory.diagnosis || ui.patient.storyNotRecorded}
+              {healthStory.diagnosis
+                ? forDoctorDisplay(healthStory.diagnosis)
+                : ui.patient.storyNotRecorded}
             </p>
           </div>
 
@@ -1305,7 +1312,7 @@ export function HealPDashboard({
                     key={med}
                     className="inline-flex items-center rounded-full bg-[#ECFDF8] border border-[#00635D]/20 px-2.5 py-0.5 text-xs font-semibold text-[#00635D]"
                   >
-                    {med}
+                    {forDoctorDisplay(med)}
                   </span>
                 ))}
               </div>
@@ -1327,7 +1334,9 @@ export function HealPDashboard({
               </span>
             </div>
             <p className="text-sm font-medium text-[#0F172A] leading-relaxed">
-              {healthStory.labResults || ui.patient.storyNotRecorded}
+              {healthStory.labResults
+                ? forDoctorDisplay(healthStory.labResults)
+                : ui.patient.storyNotRecorded}
             </p>
           </div>
 
@@ -1372,7 +1381,7 @@ export function HealPDashboard({
               </span>
             </div>
             <p className="text-sm font-medium text-[#0F172A] leading-relaxed">
-              {healthStory.advice}
+              {forDoctorDisplay(healthStory.advice)}
             </p>
           </div>
         )}
@@ -1439,7 +1448,7 @@ export function HealPDashboard({
 
                 {visit.diagnosis && (
                   <p className="text-sm font-semibold text-[#0F172A] leading-relaxed">
-                    {visit.diagnosis}
+                    {forDoctorDisplay(visit.diagnosis)}
                   </p>
                 )}
 
@@ -1450,7 +1459,7 @@ export function HealPDashboard({
                         key={med}
                         className="inline-flex items-center rounded-full bg-[#ECFDF8] border border-[#00635D]/20 px-2.5 py-0.5 text-xs font-semibold text-[#00635D]"
                       >
-                        {med}
+                        {forDoctorDisplay(med)}
                       </span>
                     ))}
                   </div>
@@ -1461,7 +1470,7 @@ export function HealPDashboard({
                     <span className="font-semibold text-[#0F172A]">
                       {ui.patient.storyLabsLabel}:
                     </span>{" "}
-                    {visit.labResults}
+                    {forDoctorDisplay(visit.labResults)}
                   </p>
                 )}
 
@@ -1470,7 +1479,7 @@ export function HealPDashboard({
                     <span className="font-semibold text-[#00635D]">
                       {ui.patient.storyAdviceLabel}:
                     </span>{" "}
-                    {visit.advice}
+                    {forDoctorDisplay(visit.advice)}
                   </div>
                 )}
 
@@ -1481,7 +1490,7 @@ export function HealPDashboard({
                         key={allergy}
                         className="inline-flex items-center rounded-full bg-red-50 border border-red-200 px-2.5 py-0.5 text-xs font-bold text-[#E5484D]"
                       >
-                        {allergy}
+                        {forDoctorDisplay(allergy)}
                       </span>
                     ))}
                   </div>
@@ -1492,7 +1501,7 @@ export function HealPDashboard({
                   !visit.labResults &&
                   visit.extraNotes.length > 0 && (
                     <p className="text-sm text-[#0F172A] leading-relaxed">
-                      {visit.extraNotes.join(" · ")}
+                      {forDoctorDisplay(visit.extraNotes.join(" · "))}
                     </p>
                   )}
               </div>
@@ -2209,18 +2218,18 @@ export function HealPDashboard({
                       </h3>
                       {healthStory.diagnosis && (
                         <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm font-semibold text-[#0F172A]">
-                          {healthStory.diagnosis}
+                          {forDoctorDisplay(healthStory.diagnosis)}
                         </div>
                       )}
                       {briefingCard && briefingCard.recentLabTests.length > 0 ? (
                         <ul className="list-disc pl-5 space-y-1 text-sm font-medium text-[#0F172A]">
                           {briefingCard.recentLabTests.map((item, idx) => (
-                            <li key={idx}>{item}</li>
+                            <li key={idx}>{forDoctorDisplay(item)}</li>
                           ))}
                         </ul>
                       ) : healthStory.labResults ? (
                         <p className="text-sm font-medium text-[#0F172A]">
-                          {healthStory.labResults}
+                          {forDoctorDisplay(healthStory.labResults)}
                         </p>
                       ) : !healthStory.diagnosis ? (
                         <p className="text-xs text-[#475569]">
@@ -2366,7 +2375,7 @@ export function HealPDashboard({
                               )}
                             </div>
                             <p className="text-sm font-medium text-[#0F172A] leading-relaxed">
-                              {askMemoryResult.answer}
+                              {forDoctorDisplay(askMemoryResult.answer)}
                             </p>
                           </div>
                         )}
@@ -2446,7 +2455,7 @@ export function HealPDashboard({
                                       );
                                       return (
                                         <li key={idx} className="space-y-1">
-                                          <div>{item}</div>
+                                          <div>{forDoctorDisplay(item)}</div>
                                           {labMeta && (
                                             <span className="inline-flex items-center rounded-full bg-[#ECFDF8] border border-[#00635D]/25 px-2.5 py-0.5 text-[11px] font-semibold text-[#00635D]">
                                               {formatDuplicateLabBadge(labMeta)}
@@ -2477,7 +2486,9 @@ export function HealPDashboard({
                                     const parsed = parseMemorySourceTag(item);
                                     return (
                                       <li key={idx} className="space-y-1">
-                                        <span>{parsed.displayText}</span>
+                                        <span>
+                                          {forDoctorDisplay(parsed.displayText)}
+                                        </span>
                                         {renderSourceBadge(
                                           parsed,
                                           roleCopy,
@@ -2498,7 +2509,10 @@ export function HealPDashboard({
                                 {t.tab2.rawRecallHeading}
                               </summary>
                               <pre className="mt-2 whitespace-pre-wrap font-mono text-[11px] text-[#0F172A]">
-                                {parseMemorySourceTag(recalledRawMemory).displayText}
+                                {forDoctorDisplay(
+                                  parseMemorySourceTag(recalledRawMemory)
+                                    .displayText
+                                )}
                               </pre>
                             </details>
                           )}

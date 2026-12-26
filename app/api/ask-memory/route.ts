@@ -6,7 +6,7 @@ import type { Language } from "@/lib/i18n";
 import { listMemoryRecords, recall } from "@/lib/memory";
 import {
   isBreakGlassAuditRecord,
-  maskDoctorTagInMemoryText,
+  maskDoctorNames,
 } from "@/lib/patient-privacy";
 
 interface AskMemoryRequestBody {
@@ -30,7 +30,7 @@ export async function POST(request: Request) {
           )
         : []
     );
-    const maskDoctorNames = body.maskDoctorNames !== false;
+    const maskDoctorNamesFlag = body.maskDoctorNames !== false;
 
     if (!patientId || !query) {
       return NextResponse.json(
@@ -56,8 +56,8 @@ export async function POST(request: Request) {
 
     const recordsBlock = visibleRecords
       .map((rec) => {
-        const text = maskDoctorNames
-          ? maskDoctorTagInMemoryText(rec.text)
+        const text = maskDoctorNamesFlag
+          ? maskDoctorNames(rec.text)
           : rec.text;
         const stamp = rec.said_at || rec.learned_at || "";
         return stamp ? `[${stamp}] ${text}` : text;
@@ -72,7 +72,7 @@ export async function POST(request: Request) {
           ].join("\n")
         : [
             "Cue Briefing:",
-            maskDoctorNames ? maskDoctorTagInMemoryText(recalledCue) : recalledCue,
+            maskDoctorNamesFlag ? maskDoctorNames(recalledCue) : recalledCue,
             "",
             "Stored Memory Entries (with source tags):",
             recordsBlock || "None recorded.",
@@ -87,9 +87,12 @@ export async function POST(request: Request) {
 
     // Cross-check source provenance against visible stored records using parseMemorySourceTag
     let resolvedSourceKind = result.sourceKind;
-    let resolvedDoctorName = maskDoctorNames ? "" : result.doctorName;
+    let resolvedDoctorName = maskDoctorNamesFlag ? "" : result.doctorName;
 
-    const cleanAnswer = parseMemorySourceTag(result.answer).displayText;
+    const cleanAnswerBase = parseMemorySourceTag(result.answer).displayText;
+    const cleanAnswer = maskDoctorNamesFlag
+      ? maskDoctorNames(cleanAnswerBase)
+      : cleanAnswerBase;
     const excerptNeedle = result.matchedExcerpt.trim().toLowerCase();
 
     if (excerptNeedle.length >= 6) {
@@ -100,7 +103,7 @@ export async function POST(request: Request) {
         const parsedTag = parseMemorySourceTag(matchedRecord.text);
         if (parsedTag.sourceKind) {
           resolvedSourceKind = parsedTag.sourceKind;
-          if (!maskDoctorNames && parsedTag.doctorName) {
+          if (!maskDoctorNamesFlag && parsedTag.doctorName) {
             resolvedDoctorName = parsedTag.doctorName;
           }
         }
@@ -120,7 +123,7 @@ export async function POST(request: Request) {
         const parsedTag = parseMemorySourceTag(tokenMatchRecord.text);
         if (parsedTag.sourceKind) {
           resolvedSourceKind = parsedTag.sourceKind;
-          if (!maskDoctorNames && parsedTag.doctorName) {
+          if (!maskDoctorNamesFlag && parsedTag.doctorName) {
             resolvedDoctorName = parsedTag.doctorName;
           }
         }
@@ -133,7 +136,7 @@ export async function POST(request: Request) {
       language,
       answer: cleanAnswer,
       sourceKind: resolvedSourceKind,
-      doctorName: maskDoctorNames ? undefined : resolvedDoctorName || undefined,
+      doctorName: maskDoctorNamesFlag ? undefined : resolvedDoctorName || undefined,
     });
   } catch (error) {
     return errorResponse(error, "Failed to query patient memory.");

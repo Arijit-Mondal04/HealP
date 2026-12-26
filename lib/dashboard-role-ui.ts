@@ -1577,6 +1577,16 @@ export interface GroupedVisitRecord {
   editSummaryText: string;
 }
 
+function extractVisitIdFromText(text: string): string | null {
+  const refMatch = text.match(/\bRef\s+(VIS-[A-Z0-9-]+)\b/i);
+  if (refMatch?.[1]) return refMatch[1].toUpperCase();
+
+  const idMatch = text.match(/\bVisit\s*ID\s*:\s*([A-Z0-9_-]+)\b/i);
+  if (idMatch?.[1]) return idMatch[1].toUpperCase();
+
+  return null;
+}
+
 export function groupVisitHistoryByDate(
   records: MemoryRecordItem[],
   language: Language
@@ -1601,9 +1611,19 @@ export function groupVisitHistoryByDate(
       (fallbackDate && /^\d{4}-\d{2}-\d{2}$/.test(fallbackDate)
         ? fallbackDate
         : null);
-    const key = BREAK_GLASS_AUDIT_RE.test(rec.text)
-      ? `audit-${rec.id}`
-      : (dateIso ?? "undated");
+    const visitId = extractVisitIdFromText(rec.text);
+    const hospitalSlug = extractHospitalFromText(rec.text)?.toLowerCase();
+
+    let key: string;
+    if (BREAK_GLASS_AUDIT_RE.test(rec.text)) {
+      key = `audit-${rec.id}`;
+    } else if (visitId) {
+      key = `${dateIso ?? "undated"}::${visitId}`;
+    } else if (/Hospital\s+Visit\s+Record/i.test(rec.text)) {
+      key = `${dateIso ?? "undated"}::${hospitalSlug || "visit"}::rec-${rec.id}`;
+    } else {
+      key = `${dateIso ?? "undated"}::${hospitalSlug || "shared"}`;
+    }
 
     const bucket = buckets.get(key) ?? { dateIso, items: [] };
     bucket.items.push(rec);

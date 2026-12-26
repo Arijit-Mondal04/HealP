@@ -1,9 +1,11 @@
+import { randomUUID } from "crypto";
 import { NextResponse } from "next/server";
 import { errorResponse } from "@/lib/api-error";
 import { remember } from "@/lib/memory";
 
 interface VisitRequestBody {
   patientId?: string;
+  visitId?: string;
   consent?: boolean;
   hospitalName?: string;
   visitDate?: string;
@@ -38,6 +40,10 @@ export async function POST(request: Request) {
 
     const hospitalName = body.hospitalName?.trim() || "Unspecified Kolkata Hospital";
     const visitDate = body.visitDate?.trim() || new Date().toISOString().slice(0, 10);
+    const visitId =
+      body.visitId?.trim() ||
+      `VIS-${randomUUID().slice(0, 8).toUpperCase()}`;
+    const loggedAt = new Date().toISOString();
     const diagnosis = body.diagnosis?.trim() ?? "";
     const medicines = body.medicines?.trim() ?? "";
     const allergies = body.allergies?.trim() ?? "";
@@ -56,7 +62,7 @@ export async function POST(request: Request) {
     }
 
     const lines = [
-      `Hospital Visit Record (${visitDate} at ${hospitalName}):`,
+      `Hospital Visit Record (${visitDate} at ${hospitalName}) — Ref ${visitId} (${loggedAt}):`,
       diagnosis ? `- Diagnosis: ${diagnosis}` : null,
       medicines ? `- Medicines & Doses: ${medicines}` : null,
       allergies ? `- Allergies: ${allergies}` : null,
@@ -69,6 +75,8 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       patientId,
+      visitId,
+      loggedAt,
       savedNote: factualNote,
       source,
     });

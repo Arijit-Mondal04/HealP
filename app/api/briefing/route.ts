@@ -5,7 +5,7 @@ import type { Language } from "@/lib/i18n";
 import { listMemoryRecords, recall } from "@/lib/memory";
 import {
   isBreakGlassAuditRecord,
-  maskDoctorTagInMemoryText,
+  maskDoctorNames,
 } from "@/lib/patient-privacy";
 
 interface BriefingRequestBody {
@@ -32,7 +32,7 @@ export async function POST(request: Request) {
           )
         : []
     );
-    const maskDoctorNames = body.maskDoctorNames !== false;
+    const maskDoctorNamesFlag = body.maskDoctorNames !== false;
 
     if (!patientId) {
       return NextResponse.json(
@@ -53,8 +53,8 @@ export async function POST(request: Request) {
         visibleRecords.length > 0
           ? visibleRecords
               .map((rec) => {
-                const base = maskDoctorNames
-                  ? maskDoctorTagInMemoryText(rec.text)
+                const base = maskDoctorNamesFlag
+                  ? maskDoctorNames(rec.text)
                   : rec.text;
                 const stamp = rec.said_at || rec.learned_at || "";
                 return stamp ? `[${stamp}] ${base}` : base;
@@ -64,18 +64,28 @@ export async function POST(request: Request) {
     } else {
       // MUST call recall(patientId, reasonForVisit) first
       const rawRecalled = await recall(patientId, reasonForVisit);
-      memoryText = maskDoctorNames
-        ? maskDoctorTagInMemoryText(rawRecalled)
+      memoryText = maskDoctorNamesFlag
+        ? maskDoctorNames(rawRecalled)
         : rawRecalled;
     }
 
-    const card = await generateDoctorBriefing({
+    const rawCard = await generateDoctorBriefing({
       patientId,
       currentHospital,
       reasonForVisit,
       memoryText,
       language,
     });
+
+    const card = maskDoctorNamesFlag
+      ? {
+          criticalAllergies: rawCard.criticalAllergies.map(maskDoctorNames),
+          activeMedicines: rawCard.activeMedicines.map(maskDoctorNames),
+          recentLabTests: rawCard.recentLabTests.map(maskDoctorNames),
+          keyPastVisitsAndContext:
+            rawCard.keyPastVisitsAndContext.map(maskDoctorNames),
+        }
+      : rawCard;
 
     return NextResponse.json({
       patientId,
